@@ -80,7 +80,7 @@ export const CHARACTERS = [
   { id:'calamity_janet',  name:'Calamity Janet',  hp:4, ability:'Bang! ↔ Missed! 상호 치환' },
   { id:'el_gringo',       name:'El Gringo',       hp:3, ability:'플레이어 공격으로 피해 입으면 가해자 손패 1장 뺏음' },
   { id:'jesse_jones',     name:'Jesse Jones',     hp:4, ability:'드로우 첫 장을 다른 사람 손에서 뽑을 수 있음' },
-  { id:'jourdonnais',     name:'Jourdonnais',     hp:4, ability:'상시 배럴 효과' },
+  { id:'jourdonnais',     name:'Jourdonnais',     hp:4, ability:'상시 배럴 (Barrel 카드까지 장착 시 Bang! 당 2번 뽑기, 하나라도 ♥면 회피)' },
   { id:'kit_carlson',     name:'Kit Carlson',     hp:4, ability:'드로우 시 덱 위 3장 중 2장 선택' },
   { id:'lucky_duke',      name:'Lucky Duke',      hp:4, ability:'"뽑기" 효과 시 2장 뒤집고 선택' },
   { id:'paul_regret',     name:'Paul Regret',     hp:3, ability:'다른 사람이 자신을 거리 +1 로 봄' },

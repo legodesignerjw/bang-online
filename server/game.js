@@ -613,12 +613,22 @@ export class Game {
   respBang(p, item, act) {
     if (act.type === 'barrel_flip') {
       if (item.barrelUsed) throw new Error('이미 배럴 사용');
-      const hasBarrel = this.hasInPlay(p, 'barrel') || p.character.id === 'jourdonnais';
-      if (!hasBarrel) throw new Error('배럴 없음');
+      const hasBarrelCard = this.hasInPlay(p, 'barrel');
+      const isJourdonnais = p.character.id === 'jourdonnais';
+      if (!hasBarrelCard && !isJourdonnais) throw new Error('배럴 없음');
       item.barrelUsed = true;
-      const flip = this.flipDraw(p, c => c.suit === 'hearts', '배럴');
-      this.log.push(`${p.name} 배럴 뽑기: ${flip.rank}${suitChar(flip.suit)}`);
-      if (flip.suit === 'hearts') {
+      // Jourdonnais + Barrel card: 2 flips, either hearts cancels
+      const flipsAllowed = (isJourdonnais && hasBarrelCard) ? 2 : 1;
+      let gotHeart = false;
+      const flipLabels = [];
+      for (let i = 0; i < flipsAllowed; i++) {
+        const flip = this.flipDraw(p, c => c.suit === 'hearts', '배럴');
+        if (!flip) break;
+        flipLabels.push(`${flip.rank}${suitChar(flip.suit)}`);
+        if (flip.suit === 'hearts') gotHeart = true;
+      }
+      this.log.push(`${p.name} 배럴${flipsAllowed === 2 ? ' ×2 (주르도네+배럴)' : ''}: ${flipLabels.join(', ')}`);
+      if (gotHeart) {
         item.missedGot++;
         if (item.missedGot >= item.missedNeeded) {
           this.log.push(`${p.name} Bang! 회피`);
@@ -659,12 +669,21 @@ export class Game {
   respGatling(p, item, act) {
     if (act.type === 'barrel_flip') {
       if (item.barrelUsed) throw new Error('이미 배럴 사용');
-      const hasBarrel = this.hasInPlay(p, 'barrel') || p.character.id === 'jourdonnais';
-      if (!hasBarrel) throw new Error('배럴 없음');
+      const hasBarrelCard = this.hasInPlay(p, 'barrel');
+      const isJourdonnais = p.character.id === 'jourdonnais';
+      if (!hasBarrelCard && !isJourdonnais) throw new Error('배럴 없음');
       item.barrelUsed = true;
-      const flip = this.flipDraw(p, c => c.suit === 'hearts', '배럴');
-      this.log.push(`${p.name} 배럴: ${flip.rank}${suitChar(flip.suit)}`);
-      if (flip.suit === 'hearts') {
+      const flipsAllowed = (isJourdonnais && hasBarrelCard) ? 2 : 1;
+      let gotHeart = false;
+      const flipLabels = [];
+      for (let i = 0; i < flipsAllowed; i++) {
+        const flip = this.flipDraw(p, c => c.suit === 'hearts', '배럴');
+        if (!flip) break;
+        flipLabels.push(`${flip.rank}${suitChar(flip.suit)}`);
+        if (flip.suit === 'hearts') gotHeart = true;
+      }
+      this.log.push(`${p.name} 배럴${flipsAllowed === 2 ? ' ×2 (주르도네+배럴)' : ''}: ${flipLabels.join(', ')}`);
+      if (gotHeart) {
         this.log.push(`${p.name} 개틀링 회피`);
         this.pending.shift();
       }
