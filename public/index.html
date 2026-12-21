@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Bang! Online</title>
+<link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+
+<div id="lobby" class="screen">
+  <div class="panel">
+    <h1>Bang! Online</h1>
+
+    <div id="lobby-join" class="group">
+      <label>이름<input id="name" maxlength="12" placeholder="닉네임" /></label>
+      <div class="row">
+        <button id="btn-create">방 만들기</button>
+        <div class="or">또는</div>
+        <input id="join-code" maxlength="4" placeholder="방 코드" />
+        <button id="btn-join">입장</button>
+      </div>
+    </div>
+
+    <div id="lobby-room" class="group hidden">
+      <div class="room-info">
+        방 코드: <b id="room-code"></b>
+        <span class="muted">(친구에게 전달)</span>
+      </div>
+      <ul id="player-list"></ul>
+      <div class="row">
+        <button id="btn-start" class="hidden">게임 시작 (4~7명)</button>
+        <button id="btn-leave">나가기</button>
+      </div>
+    </div>
+
+    <div id="err" class="err"></div>
+  </div>
+</div>
+
+<div id="game" class="screen hidden">
+  <div id="table">
+    <div id="opponents"></div>
+    <div id="center">
+      <div class="pile" id="deck-pile">덱 <span id="deck-count">0</span></div>
+      <div class="pile" id="discard-pile"></div>
+      <div id="turn-info"></div>
+      <div id="pending-info"></div>
+    </div>
+  </div>
+
+  <div id="me">
+    <div id="me-head"></div>
+    <div id="me-inplay"></div>
+    <div id="me-hand"></div>
+    <div id="me-actions"></div>
+  </div>
+
+  <div id="log"></div>
+  <div id="toast" class="hidden"></div>
+</div>
+
+<script src="/app.js"></script>
+</body>
+</html>

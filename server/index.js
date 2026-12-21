@@ -1,0 +1,194 @@
+import { createServer } from 'http';
+import { readFile, stat } from 'fs/promises';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { WebSocketServer } from 'ws';
+import { Game } from './game.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname  = path.dirname(__filename);
+const PUBLIC_DIR = path.resolve(__dirname, '..', 'public');
+const PORT = process.env.PORT || 3000;
+
+// ----- static HTTP -----
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js':   'application/javascript; charset=utf-8',
+  '.css':  'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg':  'image/svg+xml',
+  '.png':  'image/png',
+  '.jpg':  'image/jpeg',
+  '.ico':  'image/x-icon',
+};
+
+const http = createServer(async (req, res) => {
+  try {
+    let urlPath = (req.url || '/').split('?')[0];
+    if (urlPath === '/') urlPath = '/index.html';
+    const filePath = path.join(PUBLIC_DIR, decodeURIComponent(urlPath));
+    if (!filePath.startsWith(PUBLIC_DIR)) { res.statusCode = 403; return res.end('Forbidden'); }
+    const data = await readFile(filePath);
+    res.setHeader('Content-Type', MIME[path.extname(filePath)] || 'application/octet-stream');
+    res.end(data);
+  } catch (e) {
+    res.statusCode = 404;
+    res.end('Not found');
+  }
+});
+
+// ----- rooms -----
+const rooms = new Map();  // code -> Room
+const clients = new Map(); // ws -> { id, name, code }
+
+function genCode() {
+  const alph = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let s;
+  do { s = ''; for (let i = 0; i < 4; i++) s += alph[Math.floor(Math.random() * alph.length)]; }
+  while (rooms.has(s));
+  return s;
+}
+
+function makeRoom(hostId, hostName) {
+  const code = genCode();
+  const room = {
+    code,
+    hostId,
+    phase: 'lobby',     // 'lobby' | 'playing' | 'ended'
+    players: [{ id: hostId, name: hostName, ready: true, ws: null }],
+    game: null,
+  };
+  rooms.set(code, room);
+  return room;
+}
+
+function roomPublic(room) {
+  return {
+    code: room.code,
+    phase: room.phase,
+    hostId: room.hostId,
+    players: room.players.map(p => ({ id: p.id, name: p.name })),
+  };
+}
+
+function broadcast(room) {
+  for (const p of room.players) {
+    if (!p.ws || p.ws.readyState !== p.ws.OPEN) continue;
+    const payload = { t: 'state' };
+    if (room.phase === 'lobby') {
+      payload.room  = roomPublic(room);
+      payload.game  = null;
+    } else {
+      payload.room  = roomPublic(room);
+      payload.game  = room.game.stateFor(p.id);
+    }
+    p.ws.send(JSON.stringify(payload));
+  }
+}
+
+function send(ws, obj) { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(obj)); }
+function err(ws, msg)  { send(ws, { t: 'error', msg }); }
+
+// ----- WebSocket -----
+const wss = new WebSocketServer({ server: http });
+
+wss.on('connection', (ws) => {
+  let clientId = null;
+
+  ws.on('message', (raw) => {
+    let m;
+    try { m = JSON.parse(raw); } catch { return err(ws, '잘못된 JSON'); }
+    try {
+      handle(ws, m);
+    } catch (e) {
+      err(ws, e.message || String(e));
+    }
+  });
+
+  ws.on('close', () => {
+    const info = clients.get(ws);
+    if (!info) return;
+    const room = rooms.get(info.code);
+    clients.delete(ws);
+    if (!room) return;
+    // mark player disconnected: remove from lobby, flag in-game
+    if (room.phase === 'lobby') {
+      room.players = room.players.filter(p => p.id !== info.id);
+      if (room.players.length === 0) { rooms.delete(room.code); return; }
+      if (room.hostId === info.id) room.hostId = room.players[0].id;
+    } else {
+      const pl = room.players.find(p => p.id === info.id);
+      if (pl) pl.ws = null;
+    }
+    broadcast(room);
+  });
+
+  function handle(ws, m) {
+    if (m.t === 'hello') {
+      clientId = 'p' + Math.random().toString(36).slice(2, 10);
+      send(ws, { t: 'hello_ack', id: clientId });
+      return;
+    }
+    if (!clientId) return err(ws, 'hello 먼저');
+
+    if (m.t === 'create_room') {
+      const room = makeRoom(clientId, m.name || '익명');
+      room.players[0].ws = ws;
+      clients.set(ws, { id: clientId, name: m.name, code: room.code });
+      send(ws, { t: 'joined', code: room.code });
+      broadcast(room);
+      return;
+    }
+
+    if (m.t === 'join_room') {
+      const code = (m.code || '').toUpperCase();
+      const room = rooms.get(code);
+      if (!room) return err(ws, '방 없음');
+      if (room.phase !== 'lobby') return err(ws, '이미 게임 시작됨');
+      if (room.players.length >= 7) return err(ws, '방 꽉 참');
+      if (room.players.some(p => p.id === clientId)) return err(ws, '이미 입장함');
+      room.players.push({ id: clientId, name: m.name || '익명', ws });
+      clients.set(ws, { id: clientId, name: m.name, code: room.code });
+      send(ws, { t: 'joined', code: room.code });
+      broadcast(room);
+      return;
+    }
+
+    const info = clients.get(ws);
+    if (!info) return err(ws, '방에 없음');
+    const room = rooms.get(info.code);
+    if (!room) return err(ws, '방 없음');
+
+    if (m.t === 'leave_room') {
+      ws.close();
+      return;
+    }
+
+    if (m.t === 'start_game') {
+      if (room.hostId !== clientId) return err(ws, '호스트만 시작 가능');
+      if (room.phase !== 'lobby') return err(ws, '이미 시작됨');
+      if (room.players.length < 4 || room.players.length > 7) return err(ws, '4~7명 필요');
+      room.phase = 'playing';
+      const gamePlayers = room.players.map(p => ({ id: p.id, name: p.name }));
+      room.game = new Game(gamePlayers);
+      broadcast(room);
+      return;
+    }
+
+    if (m.t === 'action') {
+      if (room.phase !== 'playing') return err(ws, '게임 중 아님');
+      try {
+        room.game.action(clientId, m.action || {});
+      } catch (e) {
+        err(ws, e.message);
+      }
+      if (room.game.ended) room.phase = 'ended';
+      broadcast(room);
+      return;
+    }
+  }
+});
+
+http.listen(PORT, () => {
+  console.log(`\n  Bang! online ─ http://localhost:${PORT}\n`);
+});
