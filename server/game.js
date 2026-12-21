@@ -264,22 +264,15 @@ export class Game {
     const c2 = this.drawFromDeck();
     if (c1) p.hand.push(c1);
     if (c2) p.hand.push(c2);
-    // Black Jack: must show 2nd card. If red → +1 bonus.
+    // Black Jack: optional reveal of 2nd card. He sees it and decides.
+    //   Reveal ♥/♦ → +1 bonus draw. Reveal ♣/♠ → no bonus, but info leaked.
+    //   Skip → no bonus, no info.
     if (p.character.id === 'black_jack' && c2) {
-      this.lastReveal = { by: p.id, card: c2, label: '블랙잭 2번째 카드' };
-      const red = c2.suit === 'hearts' || c2.suit === 'diamonds';
-      if (red) {
-        this.log.push(`${p.name} (블랙잭) 2번째 ${c2.rank}${suitChar(c2.suit)} ♥/♦ → +1 추가 드로우`);
-        const extra = this.drawFromDeck();
-        if (extra) p.hand.push(extra);
-        this.afterDraw(p, 3);
-      } else {
-        this.log.push(`${p.name} (블랙잭) 2번째 ${c2.rank}${suitChar(c2.suit)} ♣/♠ → 보너스 없음`);
-        this.afterDraw(p, 2);
-      }
-    } else {
+      this.pending.push({ type: 'black_jack_choice', responder: p.id, secondCard: c2 });
       this.afterDraw(p, 2);
+      return; // phase stays 'draw' until choice is made; pending blocks other actions
     }
+    this.afterDraw(p, 2);
     this.phase = 'play';
   }
 
@@ -387,8 +380,9 @@ export class Game {
   // ---- Beer ----
   playBeer(p, card) {
     if (this.alivePlayers().length <= 2) throw new Error('2명 남으면 맥주 효과 없음');
+    if (p.hp >= p.maxHp) throw new Error('HP 가 이미 최대');
     this.discard.push(card);
-    if (p.hp < p.maxHp) p.hp++;
+    p.hp++;
     this.log.push(`${p.name} 맥주, HP ${p.hp}/${p.maxHp}`);
   }
 
@@ -581,13 +575,38 @@ export class Game {
     if (!top) throw new Error('응답할 pending 없음');
     if (top.responder !== p.id) throw new Error('지금 당신 응답 아님');
 
-    if (top.type === 'bang_reaction')      return this.respBang(p, top, act);
-    if (top.type === 'gatling_reaction')   return this.respGatling(p, top, act);
-    if (top.type === 'indians_reaction')   return this.respIndians(p, top, act);
-    if (top.type === 'duel_reaction')      return this.respDuel(p, top, act);
-    if (top.type === 'general_store')      return this.respGeneralStore(p, top, act);
-    if (top.type === 'kit_carlson_pick')   return this.respKitCarlson(p, top, act);
+    if (top.type === 'bang_reaction')        return this.respBang(p, top, act);
+    if (top.type === 'gatling_reaction')     return this.respGatling(p, top, act);
+    if (top.type === 'indians_reaction')     return this.respIndians(p, top, act);
+    if (top.type === 'duel_reaction')        return this.respDuel(p, top, act);
+    if (top.type === 'general_store')        return this.respGeneralStore(p, top, act);
+    if (top.type === 'kit_carlson_pick')     return this.respKitCarlson(p, top, act);
+    if (top.type === 'black_jack_choice')    return this.respBlackJack(p, top, act);
     throw new Error('알 수 없는 pending 응답');
+  }
+
+  respBlackJack(p, item, act) {
+    if (act.type === 'bj_reveal') {
+      this.lastReveal = { by: p.id, card: item.secondCard, label: '블랙잭 2번째 카드 (공개)' };
+      const red = item.secondCard.suit === 'hearts' || item.secondCard.suit === 'diamonds';
+      if (red) {
+        this.log.push(`${p.name} (블랙잭) 2번째 ${item.secondCard.rank}${suitChar(item.secondCard.suit)} ♥/♦ → +1 추가 드로우`);
+        const extra = this.drawFromDeck();
+        if (extra) p.hand.push(extra);
+      } else {
+        this.log.push(`${p.name} (블랙잭) 2번째 ${item.secondCard.rank}${suitChar(item.secondCard.suit)} ♣/♠ → 보너스 없음 (정보만 노출)`);
+      }
+      this.pending.shift();
+      this.phase = 'play';
+      return;
+    }
+    if (act.type === 'bj_skip') {
+      this.log.push(`${p.name} (블랙잭) 2번째 카드 비공개`);
+      this.pending.shift();
+      this.phase = 'play';
+      return;
+    }
+    throw new Error('응답 타입 오류');
   }
 
   // Bang! ← Missed!
@@ -1076,6 +1095,12 @@ export class Game {
       if (!pending.cards || pending.cards.length < 2) return null;
       return { type: 'pick_cards', cardIds: pending.cards.slice(0, 2).map(c => c.id) };
     }
+    if (pending.type === 'black_jack_choice') {
+      // Reveal only if red (gets +1 bonus); else skip to hide info
+      if (!pending.secondCard) return null;
+      const red = pending.secondCard.suit === 'hearts' || pending.secondCard.suit === 'diamonds';
+      return { type: red ? 'bj_reveal' : 'bj_skip' };
+    }
     return null;
   }
 
@@ -1105,6 +1130,10 @@ export class Game {
       // only responder sees the cards
       if (viewer && item.responder === viewer.id) return { ...common, cards: item.cards };
       return { ...common, cards: null };
+    }
+    if (item.type === 'black_jack_choice') {
+      if (viewer && item.responder === viewer.id) return { ...common, secondCard: item.secondCard };
+      return { ...common, secondCard: null };
     }
     return common;
   }

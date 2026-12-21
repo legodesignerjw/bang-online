@@ -1,39 +1,32 @@
 // =====================================================
-//  Bang! client
+//  Bang! client (SVG-illustrated UI)
 // =====================================================
 
 const META = {
-  bang:          { ko:'뱅!',       kind:'brown', icon:'💥' },
-  missed:        { ko:'빗나감!',   kind:'brown', icon:'🏃' },
-  beer:          { ko:'맥주',       kind:'brown', icon:'🍺' },
-  stagecoach:    { ko:'역마차',     kind:'brown', icon:'🚂' },
-  wells_fargo:   { ko:'웰스파고',   kind:'brown', icon:'📜' },
-  general_store: { ko:'잡화점',     kind:'brown', icon:'🏪' },
-  indians:       { ko:'인디언',     kind:'brown', icon:'🏹' },
-  duel:          { ko:'결투',       kind:'brown', icon:'⚔️' },
-  gatling:       { ko:'개틀링',     kind:'brown', icon:'🔫' },
-  saloon:        { ko:'살롱',       kind:'brown', icon:'🍻' },
-  panic:         { ko:'공포!',      kind:'brown', icon:'😱' },
-  cat_balou:     { ko:'캣 벨루',    kind:'brown', icon:'😾' },
-  volcanic:      { ko:'볼카닉',     kind:'weapon', slot:'weapon', range:1, icon:'🌋' },
-  schofield:     { ko:'스코필드',   kind:'weapon', slot:'weapon', range:2, icon:'🔫' },
-  remington:     { ko:'레밍턴',     kind:'weapon', slot:'weapon', range:3, icon:'🔫' },
-  carabine:      { ko:'카빈',       kind:'weapon', slot:'weapon', range:4, icon:'🔫' },
-  winchester:    { ko:'윈체스터',   kind:'weapon', slot:'weapon', range:5, icon:'🔫' },
-  barrel:        { ko:'배럴',       kind:'blue', slot:'barrel',   icon:'🛢️' },
-  scope:         { ko:'조준경',     kind:'blue', slot:'scope',    icon:'🔭' },
-  mustang:       { ko:'머스탱',     kind:'blue', slot:'mustang',  icon:'🐎' },
-  jail:          { ko:'감옥',       kind:'blue', slot:'jail',     icon:'⛓️' },
-  dynamite:      { ko:'다이너마이트', kind:'blue', slot:'dynamite', icon:'💣' },
+  bang:          { ko:'뱅!',       kind:'brown' },
+  missed:        { ko:'빗나감',    kind:'brown' },
+  beer:          { ko:'맥주',       kind:'brown' },
+  stagecoach:    { ko:'역마차',     kind:'brown' },
+  wells_fargo:   { ko:'웰스파고',   kind:'brown' },
+  general_store: { ko:'잡화점',     kind:'brown' },
+  indians:       { ko:'인디언',     kind:'brown' },
+  duel:          { ko:'결투',       kind:'brown' },
+  gatling:       { ko:'개틀링',     kind:'brown' },
+  saloon:        { ko:'살롱',       kind:'brown' },
+  panic:         { ko:'공포!',      kind:'brown' },
+  cat_balou:     { ko:'캣 벨루',    kind:'brown' },
+  volcanic:      { ko:'볼카닉',     kind:'weapon', slot:'weapon', range:1 },
+  schofield:     { ko:'스코필드',   kind:'weapon', slot:'weapon', range:2 },
+  remington:     { ko:'레밍턴',     kind:'weapon', slot:'weapon', range:3 },
+  carabine:      { ko:'카빈',       kind:'weapon', slot:'weapon', range:4 },
+  winchester:    { ko:'윈체스터',   kind:'weapon', slot:'weapon', range:5 },
+  barrel:        { ko:'배럴',       kind:'blue', slot:'barrel'  },
+  scope:         { ko:'조준경',     kind:'blue', slot:'scope'   },
+  mustang:       { ko:'머스탱',     kind:'blue', slot:'mustang' },
+  jail:          { ko:'감옥',       kind:'blue', slot:'jail'    },
+  dynamite:      { ko:'다이너마이트', kind:'blue', slot:'dynamite' },
 };
 const ROLE_KO = { sheriff:'보안관', deputy:'부관', outlaw:'무법자', renegade:'배신자' };
-const ROLE_ICON = { sheriff:'⭐', deputy:'🛡️', outlaw:'🏴‍☠️', renegade:'🎭' };
-const CHAR_ICON = {
-  bart_cassidy:'🎯', black_jack:'🂠', calamity_janet:'👢', el_gringo:'🌵',
-  jesse_jones:'🤠', jourdonnais:'⚓', kit_carlson:'🔍', lucky_duke:'🍀',
-  paul_regret:'🐎', pedro_ramirez:'🎻', rose_doolan:'🌹', sid_ketchum:'🥃',
-  slab_the_killer:'💀', suzy_lafayette:'🎀', vulture_sam:'🦅', willy_the_kid:'👶',
-};
 
 let ws = null;
 let myId = null;
@@ -71,6 +64,11 @@ function el(tag, cls, text) {
   if (cls) e.className = cls;
   if (text != null) e.textContent = text;
   return e;
+}
+function svgEl(svgString, cls) {
+  const d = el('div', cls || '');
+  d.innerHTML = svgString;
+  return d;
 }
 function show(_which, lobby) {
   $('#lobby').classList.toggle('hidden', !lobby);
@@ -114,10 +112,9 @@ function renderLobby() {
   const canStart = amHost && n >= 4 && n <= 7;
   $('#btn-start').classList.toggle('hidden', !amHost);
   $('#btn-start').disabled = !canStart;
-  // Add bot management buttons (host only)
   let botBtn = $('#btn-add-bot');
   if (amHost && !botBtn) {
-    botBtn = el('button', '', '🤖 봇 추가');
+    botBtn = el('button', '', '봇 추가');
     botBtn.id = 'btn-add-bot';
     botBtn.onclick = () => send({ t:'add_bot' });
     $('#btn-start').parentElement.insertBefore(botBtn, $('#btn-start'));
@@ -132,7 +129,7 @@ function renderLobby() {
     if (rm) rm.disabled = botCount === 0;
   }
   const hint = n < 4
-    ? `4명 이상 필요 — 지금 ${n}명 (봇 ${botCount}). 🤖 봇 추가 로 채워봐`
+    ? `4명 이상 필요 — 지금 ${n}명 (봇 ${botCount}). 봇 추가로 채우기`
     : n > 7 ? '7명 초과'
     : amHost ? `준비 완료 (${n}명, 봇 ${botCount})` : '호스트가 시작을 기다리는 중...';
   $('#start-hint').textContent = hint;
@@ -166,15 +163,15 @@ function renderOpponents() {
 function positionOpponents() {
   const arena = $('#arena');
   const w = arena.offsetWidth, h = arena.offsetHeight;
+  const cardW = 148, cardH = 160;
   const cx = w / 2;
-  const cy = h * 0.46;
-  const rX = Math.min(w * 0.38, 500);
-  const rY = Math.min(h * 0.42, 260);
+  const cy = h * 0.52;
+  const rX = Math.min(w * 0.42 - cardW/2, w/2 - cardW/2 - 10);
+  const rY = Math.min(h * 0.38, (cy - cardH/2) - 10);
   const opps = $('#opponents').children;
   const n = opps.length;
   for (let i = 0; i < n; i++) {
-    // Spread evenly across upper half: angle π (left) → 0 (right) going through top
-    // theta = π * (n - i) / (n + 1) so i=0 is leftmost, i=n-1 rightmost
+    // leftmost (i=0) at theta=π*n/(n+1), rightmost (i=n-1) at theta=π/(n+1)
     const theta = Math.PI * (n - i) / (n + 1);
     const x = cx + rX * Math.cos(theta);
     const y = cy - rY * Math.sin(theta);
@@ -192,32 +189,37 @@ function renderPlayerCard(p) {
     d.onclick = () => chooseTarget(p);
   }
 
+  // Head: portrait + name + role shield
   const head = el('div', 'player-head');
-  head.appendChild(el('span', 'player-icon', p.character ? (CHAR_ICON[p.character.id] || '🤠') : '🤠'));
-  const nameWrap = el('div', 'player-name');
-  nameWrap.appendChild(document.createTextNode(p.name));
-  if (p.role) {
-    nameWrap.appendChild(el('span', 'role-badge role-' + p.role, `${ROLE_ICON[p.role]} ${ROLE_KO[p.role]}`));
-  } else if (p.alive) {
-    nameWrap.appendChild(el('span', 'role-badge role-hidden', '?'));
-  }
+  const portrait = svgEl(p.character ? (CHAR_SVG[p.character.id] || ICONS.back) : ICONS.back, 'player-portrait');
+  head.appendChild(portrait);
+  const nameWrap = el('div', 'player-name', p.name);
   head.appendChild(nameWrap);
+  if (p.role) {
+    head.appendChild(svgEl(ROLE_SVG[p.role], 'role-shield'));
+  }
   d.appendChild(head);
 
-  if (p.character) {
-    d.appendChild(el('div', 'player-char', p.character.name));
-  }
+  // Character name
+  if (p.character) d.appendChild(el('div', 'player-char', p.character.name));
 
+  // HP as hearts
   const hp = el('div', 'hp-bar');
-  hp.appendChild(el('div', 'hp-icons', '❤'.repeat(Math.max(0, p.hp))));
-  hp.appendChild(el('div', 'hp-text', `${p.hp} / ${p.maxHp}`));
+  for (let i = 0; i < p.maxHp; i++) {
+    const h = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    h.setAttribute('viewBox', '0 0 20 20');
+    h.setAttribute('class', 'hp-heart' + (i < p.hp ? '' : ' gone'));
+    h.innerHTML = `<path d="M10 17 C10 17 2 12 2 7 C2 4 4 2 7 2 C9 2 10 4 10 5 C10 4 11 2 13 2 C16 2 18 4 18 7 C18 12 10 17 10 17 Z"/>`;
+    hp.appendChild(h);
+  }
+  hp.appendChild(el('div', 'hp-text', `${p.hp}/${p.maxHp}`));
   d.appendChild(hp);
 
   const stats = el('div', 'stats-row');
-  stats.appendChild(el('span', '', `손패 `)); stats.lastChild.appendChild(el('b', '', p.handCount));
-  stats.appendChild(el('span', '', `사거리 `)); stats.lastChild.appendChild(el('b', '', rangeOf(p)));
+  stats.innerHTML = `<span>손패 <b>${p.handCount}</b></span><span>사거리 <b>${rangeOf(p)}</b></span>`;
   d.appendChild(stats);
 
+  // Equipment (inPlay)
   const ip = el('div', 'inplay-row');
   (p.inPlay || []).forEach(c => {
     const miniC = renderCard(c, 'mini');
@@ -229,7 +231,7 @@ function renderPlayerCard(p) {
   });
   if (picking && picking.needs === 'card' && picking.ownerFilter && picking.ownerFilter(p) && p.handCount > 0 && picking.allowHand) {
     const h = el('div', 'card mini playable');
-    h.innerHTML = `<div class="card-icon">🂠</div><div class="card-name">손 ×${p.handCount}</div>`;
+    h.innerHTML = `<div class="card-illus">${ICONS.back}</div><div class="card-name">손 ×${p.handCount}</div>`;
     h.onclick = ev => { ev.stopPropagation(); chooseCardTarget(p, { id:'hand' }); };
     ip.appendChild(h);
   }
@@ -244,29 +246,24 @@ function renderMe() {
   const myPriv = state.me;
   if (!me || !myPriv) return;
 
-  // Badge
   const badge = $('#me-badge'); badge.innerHTML = '';
-  badge.appendChild(el('div', 'me-icon', me.character ? (CHAR_ICON[me.character.id] || '🤠') : '🤠'));
+  badge.appendChild(svgEl(me.character ? (CHAR_SVG[me.character.id] || ICONS.back) : ICONS.back, 'me-portrait'));
   const nameWrap = el('div', 'me-nameline');
   const nameLine = el('div', 'me-name', me.name);
-  nameLine.appendChild(el('span', 'role-badge role-' + myPriv.role, `${ROLE_ICON[myPriv.role]} ${ROLE_KO[myPriv.role]}`));
+  nameLine.appendChild(svgEl(ROLE_SVG[myPriv.role], 'role-shield'));
+  nameLine.appendChild(el('span', 'muted', ROLE_KO[myPriv.role]));
   nameWrap.appendChild(nameLine);
   if (me.character) nameWrap.appendChild(el('div', 'me-char', me.character.name));
   badge.appendChild(nameWrap);
 
-  // Stats
   const stats = $('#me-stats'); stats.innerHTML = '';
-  stats.appendChild(el('div', 'hp-big', `❤ ${me.hp} / ${me.maxHp}`));
+  stats.appendChild(el('div', 'hp-big', `HP ${me.hp} / ${me.maxHp}`));
   stats.appendChild(el('div', '', `사거리 ${rangeOf(me)}  |  손패 ${myPriv.hand.length}`));
-  if (me.character && me.character.ability) {
-    stats.appendChild(el('div', 'ability', me.character.ability));
-  }
+  if (me.character?.ability) stats.appendChild(el('div', 'ability', me.character.ability));
 
-  // In play
   const ip = $('#me-inplay'); ip.innerHTML = '';
   me.inPlay.forEach(c => ip.appendChild(renderCard(c, 'mini')));
 
-  // Hand
   const hand = $('#me-hand'); hand.innerHTML = '';
   myPriv.hand.forEach(c => {
     const cd = renderCard(c, 'hand-card');
@@ -285,17 +282,17 @@ function renderActions(me, myPriv) {
   const myTurn = state.turnPlayerId === myId;
   if (!myTurn) {
     const t = state.players.find(p => p.id === state.turnPlayerId);
-    box.append(el('div', 'muted', `🎯 ${t?.name || '???'} 턴`));
+    box.append(el('div', 'muted', `${t?.name || '???'} 턴`));
     return;
   }
   if (state.turnPhase === 'draw') {
     if (me.character?.id === 'kit_carlson') {
-      box.append(el('div','','🔍 키트: 3장 중 2장 선택'));
-      const b = el('button', 'primary', '🎴 3장 보기'); b.onclick = () => act({type:'draw'}); box.appendChild(b);
+      box.append(el('div','','키트: 3장 중 2장 선택'));
+      const b = el('button', 'primary', '3장 보기'); b.onclick = () => act({type:'draw'}); box.appendChild(b);
       return;
     }
     if (me.character?.id === 'jesse_jones') {
-      box.append(el('div','','🤠 제시: 첫 장 어디서?'));
+      box.append(el('div','','제시: 첫 장 어디서?'));
       const b1 = el('button','','덱에서 2장'); b1.onclick = () => act({type:'draw'});
       const b2 = el('button','primary','다른 사람 손에서'); b2.onclick = () => { picking = {
         needs:'player', filter: p => p.id !== myId && p.alive && p.handCount > 0,
@@ -305,25 +302,25 @@ function renderActions(me, myPriv) {
       return;
     }
     if (me.character?.id === 'pedro_ramirez' && state.discardTop) {
-      box.append(el('div','','🎻 페드로: 첫 장 어디서?'));
+      box.append(el('div','','페드로: 첫 장 어디서?'));
       const b1 = el('button','','덱에서 2장'); b1.onclick = () => act({type:'draw'});
       const b2 = el('button','primary','버린 더미에서 + 덱 1장'); b2.onclick = () => act({type:'draw', pedroDiscard:true});
       box.append(b1, b2);
       return;
     }
-    const b = el('button', 'primary', '🎴 2장 드로우'); b.onclick = () => act({type:'draw'}); box.appendChild(b);
+    const b = el('button', 'primary', '2장 드로우'); b.onclick = () => act({type:'draw'}); box.appendChild(b);
     return;
   }
   if (state.turnPhase === 'play') {
     if (me.character?.id === 'sid_ketchum' && me.hp < me.maxHp && myPriv.hand.length >= 2) {
-      const b = el('button','','🥃 2장 버리고 HP+1'); b.onclick = () => sidHeal(); box.appendChild(b);
+      const b = el('button','','시드: 2장 버리고 HP+1'); b.onclick = () => sidHeal(); box.appendChild(b);
     }
-    const end = el('button', 'primary', '⏭ 턴 종료'); end.onclick = () => act({type:'end_turn'}); box.appendChild(end);
+    const end = el('button', 'primary', '턴 종료'); end.onclick = () => act({type:'end_turn'}); box.appendChild(end);
     return;
   }
   if (state.turnPhase === 'discard') {
     const over = myPriv.hand.length - me.hp;
-    box.append(el('div', '', `✂ ${over}장 버려야 함 — 카드 클릭`));
+    box.append(el('div', '', `${over}장 버려야 함 — 카드 클릭`));
     const end = el('button', 'primary', '턴 종료'); end.disabled = over > 0; end.onclick = () => act({type:'end_turn'}); box.appendChild(end);
   }
 }
@@ -331,53 +328,39 @@ function renderActions(me, myPriv) {
 function renderPendingPrompt(me, myPriv, box) {
   const p = state.pending;
   if (p.type === 'bang_reaction') {
-    const info = `💥 Bang! 응답 (${p.missedGot}/${p.missedNeeded})`;
-    box.append(el('div','',info));
+    box.append(el('div','',`Bang! 응답 (${p.missedGot}/${p.missedNeeded})`));
     const canBarrel = !p.barrelUsed && (me.inPlay.some(c => c.type === 'barrel') || me.character?.id === 'jourdonnais');
-    if (canBarrel) { const b = el('button','','🛢️ 배럴 뽑기'); b.onclick = () => act({type:'barrel_flip'}); box.appendChild(b); }
+    if (canBarrel) { const b = el('button','','배럴 뽑기'); b.onclick = () => act({type:'barrel_flip'}); box.appendChild(b); }
     myPriv.hand.filter(c => c.type === 'missed' || (me.character?.id === 'calamity_janet' && c.type === 'bang'))
-      .forEach(c => {
-        const b = el('button','primary', `🏃 ${META[c.type].ko} 내기`);
-        b.onclick = () => act({type:'play_missed', cardId:c.id});
-        box.appendChild(b);
-      });
-    const hit = el('button','','💔 맞음 (HP-1)'); hit.onclick = () => act({type:'take_hit'}); box.appendChild(hit);
+      .forEach(c => { const b = el('button','primary', `${META[c.type].ko} 내기`); b.onclick = () => act({type:'play_missed', cardId:c.id}); box.appendChild(b); });
+    const hit = el('button','','맞음 (HP-1)'); hit.onclick = () => act({type:'take_hit'}); box.appendChild(hit);
     return;
   }
   if (p.type === 'gatling_reaction') {
-    box.append(el('div','','🔫 개틀링 응답'));
+    box.append(el('div','','개틀링 응답'));
     const canBarrel = !p.barrelUsed && (me.inPlay.some(c => c.type === 'barrel') || me.character?.id === 'jourdonnais');
-    if (canBarrel) { const b = el('button','','🛢️ 배럴 뽑기'); b.onclick = () => act({type:'barrel_flip'}); box.appendChild(b); }
+    if (canBarrel) { const b = el('button','','배럴 뽑기'); b.onclick = () => act({type:'barrel_flip'}); box.appendChild(b); }
     myPriv.hand.filter(c => c.type === 'missed' || (me.character?.id === 'calamity_janet' && c.type === 'bang'))
-      .forEach(c => {
-        const b = el('button','primary', `🏃 ${META[c.type].ko} 내기`);
-        b.onclick = () => act({type:'play_missed', cardId:c.id}); box.appendChild(b);
-      });
-    const hit = el('button','','💔 맞음 (HP-1)'); hit.onclick = () => act({type:'take_hit'}); box.appendChild(hit);
+      .forEach(c => { const b = el('button','primary', `${META[c.type].ko} 내기`); b.onclick = () => act({type:'play_missed', cardId:c.id}); box.appendChild(b); });
+    const hit = el('button','','맞음 (HP-1)'); hit.onclick = () => act({type:'take_hit'}); box.appendChild(hit);
     return;
   }
   if (p.type === 'indians_reaction') {
-    box.append(el('div','','🏹 인디언 — Bang! 아니면 HP-1'));
+    box.append(el('div','','인디언 — Bang! 아니면 HP-1'));
     myPriv.hand.filter(c => c.type === 'bang' || (me.character?.id === 'calamity_janet' && c.type === 'missed'))
-      .forEach(c => {
-        const b = el('button','primary', `💥 ${META[c.type].ko} 내기`);
-        b.onclick = () => act({type:'play_bang', cardId:c.id}); box.appendChild(b);
-      });
-    const hit = el('button','','💔 맞음 (HP-1)'); hit.onclick = () => act({type:'take_hit'}); box.appendChild(hit);
+      .forEach(c => { const b = el('button','primary', `${META[c.type].ko} 내기`); b.onclick = () => act({type:'play_bang', cardId:c.id}); box.appendChild(b); });
+    const hit = el('button','','맞음 (HP-1)'); hit.onclick = () => act({type:'take_hit'}); box.appendChild(hit);
     return;
   }
   if (p.type === 'duel_reaction') {
-    box.append(el('div','','⚔️ 결투 — Bang! 아니면 HP-1'));
+    box.append(el('div','','결투 — Bang! 아니면 HP-1'));
     myPriv.hand.filter(c => c.type === 'bang' || (me.character?.id === 'calamity_janet' && c.type === 'missed'))
-      .forEach(c => {
-        const b = el('button','primary', `💥 ${META[c.type].ko} 내기`);
-        b.onclick = () => act({type:'play_bang', cardId:c.id}); box.appendChild(b);
-      });
-    const hit = el('button','','💔 패배 (HP-1)'); hit.onclick = () => act({type:'take_hit'}); box.appendChild(hit);
+      .forEach(c => { const b = el('button','primary', `${META[c.type].ko} 내기`); b.onclick = () => act({type:'play_bang', cardId:c.id}); box.appendChild(b); });
+    const hit = el('button','','패배 (HP-1)'); hit.onclick = () => act({type:'take_hit'}); box.appendChild(hit);
     return;
   }
   if (p.type === 'general_store') {
-    box.append(el('div','','🏪 잡화점 — 하나 선택'));
+    box.append(el('div','','잡화점 — 하나 선택'));
     const choices = el('div', 'split');
     p.cards.forEach(c => {
       const cd = renderCard(c, 'hand-card');
@@ -389,7 +372,7 @@ function renderPendingPrompt(me, myPriv, box) {
     return;
   }
   if (p.type === 'kit_carlson_pick') {
-    box.append(el('div','','🔍 키트 — 3장 중 2장 선택'));
+    box.append(el('div','','키트 — 3장 중 2장 선택'));
     if (!p.cards) return;
     const selected = new Set();
     const container = el('div', 'split');
@@ -403,9 +386,23 @@ function renderPendingPrompt(me, myPriv, box) {
       container.appendChild(cd);
     });
     box.appendChild(container);
-    const confirm = el('button','primary','✓ 2장 선택 확정');
+    const confirm = el('button','primary','2장 선택 확정');
     confirm.onclick = () => { if (selected.size !== 2) return toast('2장 선택'); act({ type:'pick_cards', cardIds:[...selected] }); };
     box.appendChild(confirm);
+    return;
+  }
+  if (p.type === 'black_jack_choice') {
+    if (!p.secondCard) { box.append(el('div','','블랙잭 선택 대기 중...')); return; }
+    const lbl = el('div','','블랙잭 — 2번째 카드 공개할까?');
+    box.appendChild(lbl);
+    const cardPreview = renderCard(p.secondCard, 'hand-card');
+    box.appendChild(cardPreview);
+    const red = p.secondCard.suit === 'hearts' || p.secondCard.suit === 'diamonds';
+    const b1 = el('button','primary', red ? '공개 (♥/♦ 보너스 받기)' : '공개 (보너스 없음, 정보만 노출)');
+    b1.onclick = () => act({type:'bj_reveal'});
+    const b2 = el('button','', '비공개 (정보 숨김)');
+    b2.onclick = () => act({type:'bj_skip'});
+    box.appendChild(b1); box.appendChild(b2);
     return;
   }
 }
@@ -420,30 +417,27 @@ function sidHeal() {
 function renderCenter() {
   $('#deck-count').textContent = state.deckCount;
 
-  // Last played card
   const playedPile = $('#played-pile');
-  playedPile.innerHTML = '<div class="pile-label">최근</div>';
+  playedPile.innerHTML = '<div class="pile-label">최근 플레이</div>';
   if (state.lastPlay) {
     const who = state.players.find(p => p.id === state.lastPlay.by);
     const target = state.lastPlay.target ? state.players.find(p => p.id === state.lastPlay.target) : null;
     const cd = renderCard(state.lastPlay.card, 'big');
     playedPile.appendChild(cd);
     const lbl = el('div', '', `${who?.name || '?'}${target ? ' → ' + target.name : ''}`);
-    lbl.style.cssText = 'position:absolute;bottom:-20px;left:50%;transform:translateX(-50%);font-size:10px;color:#e8b94e;white-space:nowrap;';
+    lbl.style.cssText = 'position:absolute;bottom:-18px;left:50%;transform:translateX(-50%);font-size:10px;color:#e8b94e;white-space:nowrap;';
     playedPile.appendChild(lbl);
   }
 
-  // Discard
   const discardPile = $('#discard-pile');
   discardPile.innerHTML = '<div class="pile-label">버린 더미</div>';
   if (state.discardTop) discardPile.appendChild(renderCard(state.discardTop, 'mini'));
 
-  // Reveal slot (Black Jack 2nd card, Draw! flips)
   const reveal = $('#reveal-slot');
   reveal.innerHTML = '';
   if (state.lastReveal) {
     const who = state.players.find(p => p.id === state.lastReveal.by);
-    reveal.appendChild(document.createTextNode(`${who?.name || '?'} — ${state.lastReveal.label}:`));
+    reveal.appendChild(document.createTextNode(`${who?.name || '?'} — ${state.lastReveal.label}: `));
     reveal.appendChild(renderCard(state.lastReveal.card, 'mini'));
     if (state.lastReveal.extraCard) {
       reveal.appendChild(document.createTextNode(' (버린:'));
@@ -452,44 +446,44 @@ function renderCenter() {
     }
   }
 
-  // Turn banner
   const t = state.players.find(p => p.id === state.turnPlayerId);
   const phaseKo = { draw:'드로우', play:'플레이', discard:'버리기' }[state.turnPhase] || state.turnPhase;
-  $('#turn-banner').textContent = `🎯 ${t?.name || '?'} — ${phaseKo}`;
+  $('#turn-banner').textContent = `${t?.name || '?'} — ${phaseKo}`;
 
-  // Pending banner
   const pb = $('#pending-banner'); pb.innerHTML = '';
   if (state.pending) {
     const r = state.players.find(p => p.id === state.pending.responder);
     const label = {
-      bang_reaction:    '💥 Bang! 응답 대기',
-      gatling_reaction: '🔫 개틀링 응답 대기',
-      indians_reaction: '🏹 인디언 응답 대기',
-      duel_reaction:    '⚔️ 결투 진행 중',
-      general_store:    '🏪 잡화점 선택',
-      kit_carlson_pick: '🔍 키트 선택',
+      bang_reaction:     'Bang! 응답 대기',
+      gatling_reaction:  '개틀링 응답 대기',
+      indians_reaction:  '인디언 응답 대기',
+      duel_reaction:     '결투 진행 중',
+      general_store:     '잡화점 선택',
+      kit_carlson_pick:  '키트 선택',
+      black_jack_choice: '블랙잭 선택',
     }[state.pending.type] || state.pending.type;
     pb.textContent = `${label} — ${r?.name || '?'}`;
   }
 }
 
-// ---------- end game overlay ----------
+// ---------- end game ----------
 let endShown = false;
 function renderEndOverlay() {
   if (!state.ended) { endShown = false; const ex = document.querySelector('.end-overlay'); if (ex) ex.remove(); return; }
   if (endShown) return;
   endShown = true;
-  const winText = state.winner === 'sheriff' ? '⭐ 보안관/부관 승' : state.winner === 'outlaws' ? '🏴‍☠️ 무법자 승' : state.winner === 'renegade' ? '🎭 배신자 승' : '무승부';
+  const winText = state.winner === 'sheriff' ? '보안관/부관 승' : state.winner === 'outlaws' ? '무법자 승' : state.winner === 'renegade' ? '배신자 승' : '무승부';
   const overlay = el('div', 'end-overlay');
   const panel = el('div', 'end-panel');
   panel.appendChild(el('h2', '', winText));
-  const roles = el('div', '');
   state.players.forEach(p => {
-    const line = el('div', '', `${CHAR_ICON[p.character?.id] || '🤠'} ${p.name} — ${ROLE_ICON[p.role]} ${ROLE_KO[p.role] || '?'}`);
-    line.style.cssText = 'padding:4px 0; font-size:14px;';
-    roles.appendChild(line);
+    const line = el('div', 'end-reveal-line');
+    line.appendChild(svgEl(p.character ? (CHAR_SVG[p.character.id] || ICONS.back) : ICONS.back, 'player-portrait'));
+    line.appendChild(document.createTextNode(` ${p.name} — `));
+    line.appendChild(svgEl(ROLE_SVG[p.role] || ICONS.back, 'role-shield'));
+    line.appendChild(document.createTextNode(` ${ROLE_KO[p.role] || '?'}`));
+    panel.appendChild(line);
   });
-  panel.appendChild(roles);
   const btn = el('button', 'primary', '새로고침');
   btn.onclick = () => location.reload();
   btn.style.marginTop = '20px';
@@ -500,7 +494,7 @@ function renderEndOverlay() {
 
 // ---------- card rendering ----------
 function renderCard(c, size) {
-  const m = META[c.type] || { ko:c.type, kind:'brown', icon:'🂠' };
+  const m = META[c.type] || { ko:c.type, kind:'brown' };
   const kindCls = m.kind === 'weapon' ? 'weapon' : m.kind;
   const d = el('div', `card ${size || ''} ${kindCls}`);
   const red = c.suit === 'hearts' || c.suit === 'diamonds';
@@ -508,20 +502,19 @@ function renderCard(c, size) {
   d.classList.add(red ? 'suit-red' : 'suit-black');
 
   const top = el('div', 'card-top');
-  top.appendChild(el('span', '', c.rank));
-  top.appendChild(el('span', '', sch));
+  top.innerHTML = `<span>${c.rank}</span><span class="card-suit">${sch}</span>`;
   d.appendChild(top);
 
-  const icon = el('div', 'card-icon', m.icon);
-  d.appendChild(icon);
+  const illus = el('div', 'card-illus');
+  illus.innerHTML = ICONS[c.type] || ICONS.back;
+  d.appendChild(illus);
 
   let name = m.ko;
   if (m.range) name = `${m.ko} (${m.range})`;
   d.appendChild(el('div', 'card-name', name));
 
   const bot = el('div', 'card-bot');
-  bot.appendChild(el('span', '', sch));
-  bot.appendChild(el('span', '', c.rank));
+  bot.innerHTML = `<span>${c.rank}</span><span class="card-suit">${sch}</span>`;
   d.appendChild(bot);
 
   d.dataset.id = c.id;
@@ -547,6 +540,13 @@ function canPlayNow(c) {
     const unlimited = (w && w.type === 'volcanic') || me.character?.id === 'willy_the_kid';
     if (state.bangsPlayed >= 1 && !unlimited) return false;
   }
+  if (c.type === 'beer') {
+    if (me.hp >= me.maxHp) return false;
+    if (state.players.filter(p => p.alive).length <= 2) return false;
+  }
+  // Can't equip duplicate blue (non-weapon)
+  const m = META[c.type];
+  if (m.kind === 'blue' && m.slot !== 'jail' && me.inPlay.some(x => META[x.type].slot === m.slot)) return false;
   return true;
 }
 
@@ -629,7 +629,6 @@ function rangeOf(p) {
   return 1;
 }
 
-// ---------- log ----------
 function renderLog() {
   const lg = $('#log'); lg.innerHTML = '';
   (state.log || []).forEach(line => lg.appendChild(el('div', 'entry', line)));
