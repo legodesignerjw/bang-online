@@ -196,7 +196,7 @@ function renderPlayerCard(p) {
   const nameWrap = el('div', 'player-name', p.name);
   head.appendChild(nameWrap);
   if (p.role) {
-    head.appendChild(svgEl(ROLE_SVG[p.role], 'role-shield'));
+    head.appendChild(svgEl(ROLE_SVG[p.role], 'role-shield ' + p.role));
   }
   d.appendChild(head);
 
@@ -250,7 +250,7 @@ function renderMe() {
   badge.appendChild(svgEl(me.character ? (CHAR_SVG[me.character.id] || ICONS.back) : ICONS.back, 'me-portrait'));
   const nameWrap = el('div', 'me-nameline');
   const nameLine = el('div', 'me-name', me.name);
-  nameLine.appendChild(svgEl(ROLE_SVG[myPriv.role], 'role-shield'));
+  nameLine.appendChild(svgEl(ROLE_SVG[myPriv.role], 'role-shield ' + myPriv.role));
   nameLine.appendChild(el('span', 'muted', ROLE_KO[myPriv.role]));
   nameWrap.appendChild(nameLine);
   if (me.character) nameWrap.appendChild(el('div', 'me-char', me.character.name));
@@ -480,7 +480,7 @@ function renderEndOverlay() {
     const line = el('div', 'end-reveal-line');
     line.appendChild(svgEl(p.character ? (CHAR_SVG[p.character.id] || ICONS.back) : ICONS.back, 'player-portrait'));
     line.appendChild(document.createTextNode(` ${p.name} — `));
-    line.appendChild(svgEl(ROLE_SVG[p.role] || ICONS.back, 'role-shield'));
+    line.appendChild(svgEl(ROLE_SVG[p.role] || ICONS.back, 'role-shield ' + p.role));
     line.appendChild(document.createTextNode(` ${ROLE_KO[p.role] || '?'}`));
     panel.appendChild(line);
   });
