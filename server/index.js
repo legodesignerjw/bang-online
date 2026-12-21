@@ -55,8 +55,9 @@ function makeRoom(hostId, hostName) {
     code,
     hostId,
     phase: 'lobby',     // 'lobby' | 'playing' | 'ended'
-    players: [{ id: hostId, name: hostName, ready: true, ws: null }],
+    players: [{ id: hostId, name: hostName, ready: true, ws: null, isBot: false }],
     game: null,
+    botTimer: null,
   };
   rooms.set(code, room);
   return room;
@@ -67,8 +68,45 @@ function roomPublic(room) {
     code: room.code,
     phase: room.phase,
     hostId: room.hostId,
-    players: room.players.map(p => ({ id: p.id, name: p.name })),
+    players: room.players.map(p => ({ id: p.id, name: p.name, isBot: !!p.isBot })),
   };
+}
+
+function tickBots(room) {
+  if (!room || room.phase !== 'playing' || !room.game || room.game.ended) return;
+  const actorId = room.game.currentActorId();
+  if (!actorId) return;
+  const actor = room.players.find(p => p.id === actorId);
+  if (!actor || !actor.isBot) return;
+
+  if (room.botTimer) clearTimeout(room.botTimer);
+  room.botTimer = setTimeout(() => {
+    room.botTimer = null;
+    if (room.phase !== 'playing' || room.game.ended) return;
+    const nowActor = room.game.currentActorId();
+    if (!nowActor) return;
+    const nowP = room.players.find(p => p.id === nowActor);
+    if (!nowP || !nowP.isBot) return;
+
+    const action = room.game.botAction(nowActor);
+    if (!action) return;
+    try {
+      room.game.action(nowActor, action);
+    } catch (e) {
+      console.log('[bot error]', e.message, action);
+      // Recovery: try to force-end-turn if possible
+      try {
+        if (room.game.currentPlayer().id === nowActor && room.game.pending.length === 0) {
+          room.game.action(nowActor, { type: 'end_turn' });
+        } else if (room.game.pending.length > 0 && room.game.pending[0].responder === nowActor) {
+          room.game.action(nowActor, { type: 'take_hit' });
+        }
+      } catch (e2) {}
+    }
+    if (room.game.ended) room.phase = 'ended';
+    broadcast(room);
+    tickBots(room); // chain if next actor is also a bot
+  }, 650);
 }
 
 function broadcast(room) {
@@ -164,14 +202,39 @@ wss.on('connection', (ws) => {
       return;
     }
 
+    if (m.t === 'add_bot') {
+      if (room.hostId !== clientId) return err(ws, '호스트만 봇 추가 가능');
+      if (room.phase !== 'lobby') return err(ws, '이미 시작됨');
+      if (room.players.length >= 7) return err(ws, '방 꽉 참');
+      const botCount = room.players.filter(p => p.isBot).length + 1;
+      const botId = 'bot' + Math.random().toString(36).slice(2, 10);
+      const names = ['🤖 봇-빌리','🤖 봇-행크','🤖 봇-와이엇','🤖 봇-닥홀','🤖 봇-제인','🤖 봇-론','🤖 봇-샘'];
+      const name = names[botCount - 1] || `🤖 봇${botCount}`;
+      room.players.push({ id: botId, name, ws: null, isBot: true });
+      broadcast(room);
+      return;
+    }
+
+    if (m.t === 'remove_bot') {
+      if (room.hostId !== clientId) return err(ws, '호스트만 가능');
+      if (room.phase !== 'lobby') return err(ws, '이미 시작됨');
+      // remove the last bot
+      for (let i = room.players.length - 1; i >= 0; i--) {
+        if (room.players[i].isBot) { room.players.splice(i, 1); break; }
+      }
+      broadcast(room);
+      return;
+    }
+
     if (m.t === 'start_game') {
       if (room.hostId !== clientId) return err(ws, '호스트만 시작 가능');
       if (room.phase !== 'lobby') return err(ws, '이미 시작됨');
-      if (room.players.length < 4 || room.players.length > 7) return err(ws, '4~7명 필요');
+      if (room.players.length < 4 || room.players.length > 7) return err(ws, '4~7명 필요 (봇 포함)');
       room.phase = 'playing';
-      const gamePlayers = room.players.map(p => ({ id: p.id, name: p.name }));
+      const gamePlayers = room.players.map(p => ({ id: p.id, name: p.name, isBot: !!p.isBot }));
       room.game = new Game(gamePlayers);
       broadcast(room);
+      tickBots(room);
       return;
     }
 
@@ -184,6 +247,7 @@ wss.on('connection', (ws) => {
       }
       if (room.game.ended) room.phase = 'ended';
       broadcast(room);
+      tickBots(room);
       return;
     }
   }

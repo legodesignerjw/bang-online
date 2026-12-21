@@ -12,6 +12,7 @@ export class Game {
       maxHp: 0, hp: 0,
       hand: [], inPlay: [],
       alive: true,
+      isBot: !!p.isBot,
     }));
     this.deck = [];
     this.discard = [];
@@ -906,9 +907,183 @@ export class Game {
         character: p.character,
         role: (p.role === 'sheriff' || !p.alive) ? p.role : null,
         alive: p.alive,
+        isBot: p.isBot,
       })),
       log: this.log.slice(-40),
     };
+  }
+
+  // ------------------------ bot AI ------------------------
+  botAction(botId) {
+    const bot = this.getPlayer(botId);
+    if (!bot || !bot.alive || !bot.isBot) return null;
+
+    // Priority 1: pending response
+    if (this.pending.length > 0) {
+      const top = this.pending[0];
+      if (top.responder !== botId) return null;
+      return this._botReact(bot, top);
+    }
+
+    // Priority 2: active turn
+    if (this.currentPlayer() !== bot) return null;
+
+    if (this.phase === 'draw') return { type: 'draw' };
+    if (this.phase === 'play') return this._botPlay(bot);
+    if (this.phase === 'discard') {
+      const over = bot.hand.length - bot.hp;
+      if (over <= 0) return { type: 'end_turn' };
+      // discard lowest-value card (just drop first; could be smarter)
+      return { type: 'discard', cardId: bot.hand[0].id };
+    }
+    return null;
+  }
+
+  _botPlay(bot) {
+    // 1) Heal with Beer if damaged
+    if (bot.hp < bot.maxHp && this.alivePlayers().length > 2) {
+      const beer = bot.hand.find(c => c.type === C.BEER);
+      if (beer) return { type: 'play', cardId: beer.id };
+    }
+
+    // 2) Equip useful blue cards (not Jail/Dynamite; weapon only if better range)
+    for (const c of bot.hand) {
+      const m = META[c.type];
+      if (!m || m.kind !== 'blue') continue;
+      if (m.slot === 'jail' || m.slot === 'dynamite') continue;
+      if (m.slot === 'weapon') {
+        const cur = bot.inPlay.find(x => META[x.type].slot === 'weapon');
+        if (cur && META[cur.type].range >= m.range) continue;
+        return { type: 'play', cardId: c.id };
+      }
+      if (bot.inPlay.some(x => META[x.type].slot === m.slot)) continue;
+      return { type: 'play', cardId: c.id };
+    }
+
+    // 3) Bang! on in-range enemy
+    const bangs = bot.hand.filter(c =>
+      c.type === C.BANG || (bot.character.id === 'calamity_janet' && c.type === C.MISSED)
+    );
+    if (bangs.length > 0) {
+      const weap = this.getInPlay(bot, 'weapon');
+      const unlimited = (weap && META[weap.type].unlimited) || bot.character.id === 'willy_the_kid';
+      if (this.bangsPlayed === 0 || unlimited) {
+        const enemies = this.alivePlayers().filter(p =>
+          p !== bot && this.distance(bot, p) <= this.weaponRange(bot)
+        );
+        if (enemies.length > 0) {
+          const target = enemies[Math.floor(Math.random() * enemies.length)];
+          const bang = bangs[0];
+          return {
+            type: 'play', cardId: bang.id, target: target.id,
+            asBang: bot.character.id === 'calamity_janet' && bang.type === C.MISSED
+          };
+        }
+      }
+    }
+
+    // 4) Panic! at range 1
+    const panic = bot.hand.find(c => c.type === C.PANIC);
+    if (panic) {
+      const t = this.alivePlayers().find(p =>
+        p !== bot && this.distance(bot, p) <= 1 && (p.hand.length > 0 || p.inPlay.length > 0)
+      );
+      if (t) {
+        const cardTarget = t.inPlay.length > 0 ? t.inPlay[0].id : 'hand';
+        return { type: 'play', cardId: panic.id, target: t.id, cardTarget };
+      }
+    }
+
+    // 5) Cat Balou (any range)
+    const cb = bot.hand.find(c => c.type === C.CAT_BALOU);
+    if (cb) {
+      const t = this.alivePlayers().find(p =>
+        p !== bot && (p.hand.length > 0 || p.inPlay.length > 0)
+      );
+      if (t) {
+        const cardTarget = t.inPlay.length > 0 ? t.inPlay[0].id : 'hand';
+        return { type: 'play', cardId: cb.id, target: t.id, cardTarget };
+      }
+    }
+
+    // 6) Draws
+    const drawCard = bot.hand.find(c => c.type === C.STAGECOACH || c.type === C.WELLS_FARGO);
+    if (drawCard) return { type: 'play', cardId: drawCard.id };
+
+    const gs = bot.hand.find(c => c.type === C.GENERAL_STORE);
+    if (gs) return { type: 'play', cardId: gs.id };
+
+    // 7) Area attacks (useful even without specific target)
+    const indians = bot.hand.find(c => c.type === C.INDIANS);
+    if (indians) return { type: 'play', cardId: indians.id };
+    const gatling = bot.hand.find(c => c.type === C.GATLING);
+    if (gatling) return { type: 'play', cardId: gatling.id };
+
+    // 8) Duel on random enemy
+    const duel = bot.hand.find(c => c.type === C.DUEL);
+    if (duel) {
+      const enemy = this.alivePlayers().find(p => p !== bot);
+      if (enemy) return { type: 'play', cardId: duel.id, target: enemy.id };
+    }
+
+    // 9) Saloon if damaged
+    if (bot.hp < bot.maxHp) {
+      const sal = bot.hand.find(c => c.type === C.SALOON);
+      if (sal) return { type: 'play', cardId: sal.id };
+    }
+
+    // 10) Jail on non-sheriff enemy
+    const jail = bot.hand.find(c => c.type === C.JAIL);
+    if (jail) {
+      const t = this.alivePlayers().find(p =>
+        p !== bot && p.role !== 'sheriff' && !p.inPlay.some(x => x.type === 'jail')
+      );
+      if (t) return { type: 'play', cardId: jail.id, target: t.id };
+    }
+
+    // 11) Last resort: play Dynamite to pass it to next player
+    const dyn = bot.hand.find(c => c.type === C.DYNAMITE);
+    if (dyn && !this.getInPlay(bot, 'dynamite')) {
+      return { type: 'play', cardId: dyn.id };
+    }
+
+    return { type: 'end_turn' };
+  }
+
+  _botReact(bot, pending) {
+    if (pending.type === 'bang_reaction' || pending.type === 'gatling_reaction') {
+      const missed = bot.hand.find(c =>
+        c.type === C.MISSED || (bot.character.id === 'calamity_janet' && c.type === C.BANG)
+      );
+      if (missed) return { type: 'play_missed', cardId: missed.id };
+      if (!pending.barrelUsed && (this.hasInPlay(bot, 'barrel') || bot.character.id === 'jourdonnais')) {
+        return { type: 'barrel_flip' };
+      }
+      return { type: 'take_hit' };
+    }
+    if (pending.type === 'indians_reaction' || pending.type === 'duel_reaction') {
+      const bang = bot.hand.find(c =>
+        c.type === C.BANG || (bot.character.id === 'calamity_janet' && c.type === C.MISSED)
+      );
+      if (bang) return { type: 'play_bang', cardId: bang.id };
+      return { type: 'take_hit' };
+    }
+    if (pending.type === 'general_store') {
+      if (!pending.cards || pending.cards.length === 0) return null;
+      return { type: 'pick_card', cardId: pending.cards[0].id };
+    }
+    if (pending.type === 'kit_carlson_pick') {
+      if (!pending.cards || pending.cards.length < 2) return null;
+      return { type: 'pick_cards', cardIds: pending.cards.slice(0, 2).map(c => c.id) };
+    }
+    return null;
+  }
+
+  // Returns the ID of whoever needs to act next (bot or human)
+  currentActorId() {
+    if (this.ended) return null;
+    if (this.pending.length > 0) return this.pending[0].responder;
+    return this.currentPlayer().id;
   }
 
   publicPending(item, viewer) {

@@ -110,10 +110,32 @@ function renderLobby() {
   });
   const amHost = roomState.hostId === myId;
   const n = roomState.players.length;
+  const botCount = roomState.players.filter(p => p.isBot).length;
   const canStart = amHost && n >= 4 && n <= 7;
   $('#btn-start').classList.toggle('hidden', !amHost);
   $('#btn-start').disabled = !canStart;
-  $('#start-hint').textContent = n < 4 ? `4명 이상 필요 (현재 ${n}명)` : n > 7 ? '7명 초과' : amHost ? '준비되면 시작 눌러' : '호스트가 시작을 기다리는 중...';
+  // Add bot management buttons (host only)
+  let botBtn = $('#btn-add-bot');
+  if (amHost && !botBtn) {
+    botBtn = el('button', '', '🤖 봇 추가');
+    botBtn.id = 'btn-add-bot';
+    botBtn.onclick = () => send({ t:'add_bot' });
+    $('#btn-start').parentElement.insertBefore(botBtn, $('#btn-start'));
+    const rmBtn = el('button', '', '봇 빼기');
+    rmBtn.id = 'btn-rm-bot';
+    rmBtn.onclick = () => send({ t:'remove_bot' });
+    $('#btn-start').parentElement.insertBefore(rmBtn, $('#btn-start'));
+  }
+  if (botBtn) {
+    botBtn.disabled = n >= 7;
+    const rm = $('#btn-rm-bot');
+    if (rm) rm.disabled = botCount === 0;
+  }
+  const hint = n < 4
+    ? `4명 이상 필요 — 지금 ${n}명 (봇 ${botCount}). 🤖 봇 추가 로 채워봐`
+    : n > 7 ? '7명 초과'
+    : amHost ? `준비 완료 (${n}명, 봇 ${botCount})` : '호스트가 시작을 기다리는 중...';
+  $('#start-hint').textContent = hint;
 }
 
 function renderGame() {
