@@ -22,6 +22,8 @@ export class Game {
     this.log = [];
     this.ended = false;
     this.winner = null;            // 'sheriff' | 'outlaws' | 'renegade'
+    this.lastPlay = null;          // {by, card, target?, label} - persists until next play
+    this.lastReveal = null;        // {by, card, label} - transient (Black Jack, Draw! flips)
     this.setup();
   }
 
@@ -79,24 +81,24 @@ export class Game {
 
   // "Draw!" effect: flip one card into discard, return it.
   // Lucky Duke flips 2, picks the preferred outcome.
-  flipDraw(player, predicate) {
-    // predicate(card) -> true means "success" (used for Lucky Duke choice)
+  flipDraw(player, predicate, label) {
     if (player.character.id === 'lucky_duke') {
       const a = this.drawFromDeck(); const b = this.drawFromDeck();
       if (!a) return null;
-      if (!b) { this.discard.push(a); return a; }
-      // pick the one preferred (success-first), discard both
+      if (!b) { this.discard.push(a); this.lastReveal = { by: player.id, card: a, label: `${label || 'Draw!'}` }; return a; }
       const pickA = predicate ? predicate(a) : true;
       const pick = pickA ? a : b;
       const other = pickA ? b : a;
       this.discard.push(other);
       this.discard.push(pick);
+      this.lastReveal = { by: player.id, card: pick, label: `${label || 'Draw!'} (러키 듀크 2택)`, extraCard: other };
       this.log.push(`${player.name} 러키 듀크: ${a.rank}${suitChar(a.suit)} / ${b.rank}${suitChar(b.suit)} → ${pick.rank}${suitChar(pick.suit)} 채택`);
       return pick;
     }
     const c = this.drawFromDeck();
     if (!c) return null;
     this.discard.push(c);
+    this.lastReveal = { by: player.id, card: c, label: label || 'Draw!' };
     return c;
   }
 
@@ -130,7 +132,7 @@ export class Game {
     // 1) Dynamite check
     const dyn = this.getInPlay(p, 'dynamite');
     if (dyn) {
-      const flip = this.flipDraw(p, c => !(c.suit === 'spades' && rankVal(c.rank) >= 2 && rankVal(c.rank) <= 9));
+      const flip = this.flipDraw(p, c => !(c.suit === 'spades' && rankVal(c.rank) >= 2 && rankVal(c.rank) <= 9), '다이너마이트');
       this.log.push(`${p.name} 다이너마이트 체크: ${flip.rank}${suitChar(flip.suit)}`);
       if (flip.suit === 'spades' && rankVal(flip.rank) >= 2 && rankVal(flip.rank) <= 9) {
         // explode!
@@ -152,7 +154,7 @@ export class Game {
     // 2) Jail check
     const jail = this.getInPlay(p, 'jail');
     if (jail) {
-      const flip = this.flipDraw(p, c => c.suit === 'hearts');
+      const flip = this.flipDraw(p, c => c.suit === 'hearts', '감옥');
       this.log.push(`${p.name} 감옥 체크: ${flip.rank}${suitChar(flip.suit)}`);
       p.inPlay = p.inPlay.filter(c => c !== jail);
       this.discard.push(jail);
@@ -261,12 +263,19 @@ export class Game {
     const c2 = this.drawFromDeck();
     if (c1) p.hand.push(c1);
     if (c2) p.hand.push(c2);
-    // Black Jack: show 2nd, if red → +1 bonus
-    if (p.character.id === 'black_jack' && c2 && (c2.suit === 'hearts' || c2.suit === 'diamonds')) {
-      this.log.push(`${p.name} (블랙잭) 2번째 ${c2.rank}${suitChar(c2.suit)} 빨강 → +1 추가 드로우`);
-      const extra = this.drawFromDeck();
-      if (extra) p.hand.push(extra);
-      this.afterDraw(p, 3);
+    // Black Jack: must show 2nd card. If red → +1 bonus.
+    if (p.character.id === 'black_jack' && c2) {
+      this.lastReveal = { by: p.id, card: c2, label: '블랙잭 2번째 카드' };
+      const red = c2.suit === 'hearts' || c2.suit === 'diamonds';
+      if (red) {
+        this.log.push(`${p.name} (블랙잭) 2번째 ${c2.rank}${suitChar(c2.suit)} ♥/♦ → +1 추가 드로우`);
+        const extra = this.drawFromDeck();
+        if (extra) p.hand.push(extra);
+        this.afterDraw(p, 3);
+      } else {
+        this.log.push(`${p.name} (블랙잭) 2번째 ${c2.rank}${suitChar(c2.suit)} ♣/♠ → 보너스 없음`);
+        this.afterDraw(p, 2);
+      }
     } else {
       this.afterDraw(p, 2);
     }
@@ -297,6 +306,7 @@ export class Game {
     // blue (equipment)
     if (meta.kind === 'blue') {
       p.hand.splice(idx, 1);
+      this.lastPlay = { by: p.id, card, target: targetId || null, label: META[card.type].ko + ' 장착' };
       this.equipBlue(p, card, targetId);
       this.onSuzyCheck(p);
       return;
@@ -304,6 +314,8 @@ export class Game {
 
     // brown card effects
     p.hand.splice(idx, 1);
+    const effLabel = META[effectiveType] ? META[effectiveType].ko : META[card.type].ko;
+    this.lastPlay = { by: p.id, card, target: targetId || null, label: effLabel };
 
     switch (effectiveType) {
       case C.BANG:          this.playBang(p, card, targetId); break;
@@ -584,7 +596,7 @@ export class Game {
       const hasBarrel = this.hasInPlay(p, 'barrel') || p.character.id === 'jourdonnais';
       if (!hasBarrel) throw new Error('배럴 없음');
       item.barrelUsed = true;
-      const flip = this.flipDraw(p, c => c.suit === 'hearts');
+      const flip = this.flipDraw(p, c => c.suit === 'hearts', '배럴');
       this.log.push(`${p.name} 배럴 뽑기: ${flip.rank}${suitChar(flip.suit)}`);
       if (flip.suit === 'hearts') {
         item.missedGot++;
@@ -604,6 +616,7 @@ export class Game {
       if (!ok) throw new Error('Missed! 아님');
       p.hand.splice(i, 1);
       this.discard.push(c);
+      this.lastPlay = { by: p.id, card: c, label: 'Missed!' };
       item.missedGot++;
       this.log.push(`${p.name} Missed! (${item.missedGot}/${item.missedNeeded})`);
       this.onSuzyCheck(p);
@@ -629,7 +642,7 @@ export class Game {
       const hasBarrel = this.hasInPlay(p, 'barrel') || p.character.id === 'jourdonnais';
       if (!hasBarrel) throw new Error('배럴 없음');
       item.barrelUsed = true;
-      const flip = this.flipDraw(p, c => c.suit === 'hearts');
+      const flip = this.flipDraw(p, c => c.suit === 'hearts', '배럴');
       this.log.push(`${p.name} 배럴: ${flip.rank}${suitChar(flip.suit)}`);
       if (flip.suit === 'hearts') {
         this.log.push(`${p.name} 개틀링 회피`);
@@ -646,6 +659,8 @@ export class Game {
       if (!ok) throw new Error('Missed! 아님');
       p.hand.splice(i, 1);
       this.discard.push(c);
+      this.lastPlay = { by: p.id, card: c, label: 'Missed!' };
+      this.onSuzyCheck(p);
       this.log.push(`${p.name} 개틀링 회피`);
       this.pending.shift();
       return;
@@ -670,6 +685,8 @@ export class Game {
       if (!ok) throw new Error('Bang! 아님');
       p.hand.splice(i, 1);
       this.discard.push(c);
+      this.lastPlay = { by: p.id, card: c, label: 'Bang!' };
+      this.onSuzyCheck(p);
       this.log.push(`${p.name} 인디언 저항 Bang!`);
       this.pending.shift();
       return;
@@ -694,6 +711,8 @@ export class Game {
       if (!ok) throw new Error('Bang! 아님');
       p.hand.splice(i, 1);
       this.discard.push(c);
+      this.lastPlay = { by: p.id, card: c, label: 'Bang! (결투)' };
+      this.onSuzyCheck(p);
       this.log.push(`${p.name} 결투 반격 Bang!`);
       // swap active shooter
       const otherId = item.activeShooter;
@@ -703,8 +722,8 @@ export class Game {
     }
     if (act.type === 'take_hit') {
       this.pending.shift();
-      // duel source is the original caster; damage to loser from source
-      const src = this.getPlayer(item.source);
+      // damage comes from the one who banged last (activeShooter)
+      const src = this.getPlayer(item.activeShooter);
       this.log.push(`${p.name} 결투 패배`);
       this.damage(p, 1, src);
       return;
@@ -768,15 +787,14 @@ export class Game {
       return;
     }
     // Dying: give chance to save with Beer (only if 3+ alive)
-    target.hp = 0;
+    // auto-play beers from hand; each heals +1 HP
     if (this.alivePlayers().length >= 3) {
-      // auto-play beers from hand to save
       while (target.hp <= 0) {
         const beerIdx = target.hand.findIndex(c => c.type === C.BEER);
         if (beerIdx < 0) break;
         this.discard.push(target.hand.splice(beerIdx, 1)[0]);
-        target.hp = 1;
-        this.log.push(`${target.name} 맥주로 생존`);
+        target.hp += 1;
+        this.log.push(`${target.name} 맥주 사용 → HP ${target.hp}`);
       }
     }
     if (target.hp <= 0) this.onDeath(target, source);
@@ -872,6 +890,8 @@ export class Game {
       bangsPlayed: this.bangsPlayed,
       deckCount: this.deck.length,
       discardTop: this.discard[this.discard.length - 1] || null,
+      lastPlay: this.lastPlay,
+      lastReveal: this.lastReveal,
       pending: top ? this.publicPending(top, viewer) : null,
       me: viewer ? {
         id: viewer.id,
