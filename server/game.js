@@ -129,47 +129,32 @@ export class Game {
   beginTurn() {
     const p = this.currentPlayer();
     if (!p.alive) { this.advanceTurn(); return; }
-
-    // 1) Dynamite check
-    const dyn = this.getInPlay(p, 'dynamite');
-    if (dyn) {
-      const flip = this.flipDraw(p, c => !(c.suit === 'spades' && rankVal(c.rank) >= 2 && rankVal(c.rank) <= 9), '다이너마이트');
-      this.log.push(`${p.name} 다이너마이트 체크: ${flip.rank}${suitChar(flip.suit)}`);
-      if (flip.suit === 'spades' && rankVal(flip.rank) >= 2 && rankVal(flip.rank) <= 9) {
-        // explode!
-        p.inPlay = p.inPlay.filter(c => c !== dyn);
-        this.discard.push(dyn);
-        this.log.push(`${p.name} 다이너마이트 폭발! 3 피해`);
-        this.damage(p, 3, null);
-        if (this.ended) return;
-        if (!p.alive) { this.advanceTurn(); return; }
-      } else {
-        // pass left
-        p.inPlay = p.inPlay.filter(c => c !== dyn);
-        const next = this.nextAlive(p, 1);
-        next.inPlay.push(dyn);
-        this.log.push(`${p.name} 다이너마이트를 ${next.name} 에게 넘김`);
-      }
-    }
-
-    // 2) Jail check
-    const jail = this.getInPlay(p, 'jail');
-    if (jail) {
-      const flip = this.flipDraw(p, c => c.suit === 'hearts', '감옥');
-      this.log.push(`${p.name} 감옥 체크: ${flip.rank}${suitChar(flip.suit)}`);
-      p.inPlay = p.inPlay.filter(c => c !== jail);
-      this.discard.push(jail);
-      if (flip.suit !== 'hearts') {
-        this.log.push(`${p.name} 감옥에 갇혀 턴 스킵`);
-        this.advanceTurn();
-        return;
-      }
-      this.log.push(`${p.name} 감옥 탈출`);
-    }
-
-    // 3) Draw phase
-    this.phase = 'draw';
     this.bangsPlayed = 0;
+
+    // Queue turn-start Draw! checks (player clicks deck to resolve each)
+    if (this.getInPlay(p, 'dynamite')) {
+      this.pending.push({ type: 'draw_check', subtype: 'dynamite', responder: p.id, label: '다이너마이트 ♠2-9?' });
+    }
+    if (this.getInPlay(p, 'jail')) {
+      this.pending.push({ type: 'draw_check', subtype: 'jail', responder: p.id, label: '감옥 ♥?' });
+    }
+    if (this.pending.length === 0) {
+      this.phase = 'draw';
+    } else {
+      this.phase = 'turn_start';
+    }
+  }
+
+  // Continue after a turn-start draw_check resolves
+  continueTurnStart() {
+    if (this.ended) return;
+    if (!this.currentPlayer().alive) { this.advanceTurn(); return; }
+    if (this._skipThisTurn) {
+      this._skipThisTurn = false;
+      this.advanceTurn();
+      return;
+    }
+    if (this.pending.length === 0) this.phase = 'draw';
   }
 
   advanceTurn() {
@@ -582,7 +567,121 @@ export class Game {
     if (top.type === 'general_store')        return this.respGeneralStore(p, top, act);
     if (top.type === 'kit_carlson_pick')     return this.respKitCarlson(p, top, act);
     if (top.type === 'black_jack_choice')    return this.respBlackJack(p, top, act);
+    if (top.type === 'draw_check')           return this.respDrawCheck(p, top, act);
     throw new Error('알 수 없는 pending 응답');
+  }
+
+  // Draw! check (player clicks deck to flip, Lucky Duke flips 2 and picks)
+  respDrawCheck(p, item, act) {
+    const isLucky = p.character.id === 'lucky_duke';
+
+    if (act.type === 'click_draw') {
+      if (item.resolved) throw new Error('이미 뽑기 완료');
+      if (isLucky && !item.flips) {
+        // First click: flip 2
+        const a = this.drawFromDeck(); const b = this.drawFromDeck();
+        if (a) this.discard.push(a);
+        if (b) this.discard.push(b);
+        item.flips = [a, b].filter(Boolean);
+        this.lastReveal = { by: p.id, card: a, label: `${item.label} (러키 듀크 2택)`, extraCard: b };
+        this.log.push(`${p.name} (러키) 2장: ${a.rank}${suitChar(a.suit)} / ${b.rank}${suitChar(b.suit)}`);
+        return; // wait for pick
+      }
+      // Normal: single flip
+      const flip = this.drawFromDeck();
+      if (!flip) return;
+      this.discard.push(flip);
+      item.flips = [flip];
+      item.resolved = true;
+      this.lastReveal = { by: p.id, card: flip, label: item.label };
+      this.log.push(`${p.name} 뽑기 (${item.label}): ${flip.rank}${suitChar(flip.suit)}`);
+      this._resolveDrawCheck(p, item, flip);
+      return;
+    }
+
+    if (act.type === 'lucky_duke_pick') {
+      if (!item.flips || item.flips.length < 1) throw new Error('뽑기 먼저');
+      if (item.resolved) throw new Error('이미 선택 완료');
+      const picked = item.flips.find(c => c.id === act.cardId);
+      if (!picked) throw new Error('카드 없음');
+      item.resolved = true;
+      this.lastReveal = { by: p.id, card: picked, label: `${item.label} 선택` };
+      this.log.push(`${p.name} (러키) ${picked.rank}${suitChar(picked.suit)} 채택`);
+      this._resolveDrawCheck(p, item, picked);
+      return;
+    }
+
+    throw new Error('덱 클릭 필요');
+  }
+
+  _resolveDrawCheck(p, item, flip) {
+    const sub = item.subtype;
+
+    if (sub === 'dynamite') {
+      // Shift the pending BEFORE any damage call (damage → onDeath may filter pending)
+      this.pending.shift();
+      const dyn = this.getInPlay(p, 'dynamite');
+      if (dyn) {
+        p.inPlay = p.inPlay.filter(c => c !== dyn);
+        const explodes = flip.suit === 'spades' && rankVal(flip.rank) >= 2 && rankVal(flip.rank) <= 9;
+        if (explodes) {
+          this.discard.push(dyn);
+          this.log.push(`${p.name} 다이너마이트 폭발! 3 피해`);
+          this.damage(p, 3, null);
+        } else {
+          const next = this.nextAlive(p, 1);
+          next.inPlay.push(dyn);
+          this.log.push(`${p.name} 다이너마이트를 ${next.name} 에게 전달`);
+        }
+      }
+      this.continueTurnStart();
+      return;
+    }
+
+    if (sub === 'jail') {
+      this.pending.shift();
+      const jail = this.getInPlay(p, 'jail');
+      if (jail) {
+        p.inPlay = p.inPlay.filter(c => c !== jail);
+        this.discard.push(jail);
+        if (flip.suit === 'hearts') {
+          this.log.push(`${p.name} 감옥 탈출`);
+        } else {
+          this.log.push(`${p.name} 감옥에 갇혀 턴 스킵`);
+          this._skipThisTurn = true;
+        }
+      }
+      this.continueTurnStart();
+      return;
+    }
+
+    if (sub === 'barrel_bang' || sub === 'barrel_gatling') {
+      // find the outer bang/gatling pending (should be right below this one)
+      const outer = this.pending[1];
+      // Track per-flip for this barrel session
+      item.flipCount = (item.flipCount || 0) + 1;
+      if (flip.suit === 'hearts') item.gotHeart = true;
+
+      const needMore = item.flipsAllowed > item.flipCount;
+      if (needMore) {
+        // Prep for another click
+        item.resolved = false;
+        item.flips = null;
+        return;
+      }
+      // Done with flips
+      this.pending.shift(); // remove draw_check
+      if (outer && (outer.type === 'bang_reaction' || outer.type === 'gatling_reaction')) {
+        if (item.gotHeart) {
+          outer.missedGot = (outer.missedGot || 0) + 1;
+          if (outer.missedGot >= outer.missedNeeded) {
+            this.log.push(`${p.name} ${outer.type === 'bang_reaction' ? 'Bang!' : '개틀링'} 회피`);
+            this.pending.shift(); // remove outer too
+          }
+        }
+      }
+      return;
+    }
   }
 
   respBlackJack(p, item, act) {
@@ -617,24 +716,17 @@ export class Game {
       const isJourdonnais = p.character.id === 'jourdonnais';
       if (!hasBarrelCard && !isJourdonnais) throw new Error('배럴 없음');
       item.barrelUsed = true;
-      // Jourdonnais + Barrel card: 2 flips, either hearts cancels
       const flipsAllowed = (isJourdonnais && hasBarrelCard) ? 2 : 1;
-      let gotHeart = false;
-      const flipLabels = [];
-      for (let i = 0; i < flipsAllowed; i++) {
-        const flip = this.flipDraw(p, c => c.suit === 'hearts', '배럴');
-        if (!flip) break;
-        flipLabels.push(`${flip.rank}${suitChar(flip.suit)}`);
-        if (flip.suit === 'hearts') gotHeart = true;
-      }
-      this.log.push(`${p.name} 배럴${flipsAllowed === 2 ? ' ×2 (주르도네+배럴)' : ''}: ${flipLabels.join(', ')}`);
-      if (gotHeart) {
-        item.missedGot++;
-        if (item.missedGot >= item.missedNeeded) {
-          this.log.push(`${p.name} Bang! 회피`);
-          this.pending.shift();
-        }
-      }
+      // Push draw_check sub-pending (resolves before the outer bang_reaction)
+      this.pending.unshift({
+        type: 'draw_check',
+        subtype: 'barrel_bang',
+        responder: p.id,
+        label: flipsAllowed === 2 ? '배럴 ♥? (주르도네 ×2)' : '배럴 ♥?',
+        flipsAllowed,
+        flipCount: 0,
+        gotHeart: false,
+      });
       return;
     }
     if (act.type === 'play_missed') {
@@ -674,19 +766,15 @@ export class Game {
       if (!hasBarrelCard && !isJourdonnais) throw new Error('배럴 없음');
       item.barrelUsed = true;
       const flipsAllowed = (isJourdonnais && hasBarrelCard) ? 2 : 1;
-      let gotHeart = false;
-      const flipLabels = [];
-      for (let i = 0; i < flipsAllowed; i++) {
-        const flip = this.flipDraw(p, c => c.suit === 'hearts', '배럴');
-        if (!flip) break;
-        flipLabels.push(`${flip.rank}${suitChar(flip.suit)}`);
-        if (flip.suit === 'hearts') gotHeart = true;
-      }
-      this.log.push(`${p.name} 배럴${flipsAllowed === 2 ? ' ×2 (주르도네+배럴)' : ''}: ${flipLabels.join(', ')}`);
-      if (gotHeart) {
-        this.log.push(`${p.name} 개틀링 회피`);
-        this.pending.shift();
-      }
+      this.pending.unshift({
+        type: 'draw_check',
+        subtype: 'barrel_gatling',
+        responder: p.id,
+        label: flipsAllowed === 2 ? '배럴 ♥? (주르도네 ×2)' : '배럴 ♥?',
+        flipsAllowed,
+        flipCount: 0,
+        gotHeart: false,
+      });
       return;
     }
     if (act.type === 'play_missed') {
@@ -1115,10 +1203,23 @@ export class Game {
       return { type: 'pick_cards', cardIds: pending.cards.slice(0, 2).map(c => c.id) };
     }
     if (pending.type === 'black_jack_choice') {
-      // Reveal only if red (gets +1 bonus); else skip to hide info
       if (!pending.secondCard) return null;
       const red = pending.secondCard.suit === 'hearts' || pending.secondCard.suit === 'diamonds';
       return { type: red ? 'bj_reveal' : 'bj_skip' };
+    }
+    if (pending.type === 'draw_check') {
+      // If Lucky Duke and awaiting pick (two cards revealed), pick the preferred
+      const isLucky = bot.character.id === 'lucky_duke';
+      if (isLucky && pending.flips && pending.flips.length >= 1 && !pending.resolved) {
+        // Pick the one that satisfies the predicate (hearts for barrel/jail, non-explosion for dynamite)
+        const want = (c) => {
+          if (pending.subtype === 'dynamite') return !(c.suit === 'spades' && rankVal(c.rank) >= 2 && rankVal(c.rank) <= 9);
+          return c.suit === 'hearts';
+        };
+        const good = pending.flips.find(want) || pending.flips[0];
+        return { type: 'lucky_duke_pick', cardId: good.id };
+      }
+      return { type: 'click_draw' };
     }
     return null;
   }
@@ -1153,6 +1254,17 @@ export class Game {
     if (item.type === 'black_jack_choice') {
       if (viewer && item.responder === viewer.id) return { ...common, secondCard: item.secondCard };
       return { ...common, secondCard: null };
+    }
+    if (item.type === 'draw_check') {
+      return {
+        ...common,
+        subtype: item.subtype,
+        label: item.label,
+        flipsAllowed: item.flipsAllowed || 1,
+        flipCount: item.flipCount || 0,
+        flips: item.flips || null,  // for Lucky Duke display
+        resolved: !!item.resolved,
+      };
     }
     return common;
   }

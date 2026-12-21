@@ -114,7 +114,17 @@ input:focus { border-color: #e8b94e; }
 }
 .pile-label { position: absolute; top: -17px; font-size: 10px; letter-spacing: 1px; color: #c8a862; }
 .pile-count { font-size: 20px; font-weight: bold; color: #e8b94e; }
-.deck-pile { background: repeating-linear-gradient(45deg, #5a3f28, #5a3f28 4px, #4a3220 4px, #4a3220 8px); border-style: solid; }
+.deck-pile { background: repeating-linear-gradient(45deg, #5a3f28, #5a3f28 4px, #4a3220 4px, #4a3220 8px); border-style: solid; transition: transform .1s, box-shadow .1s; }
+.deck-pile.clickable {
+  cursor: pointer;
+  animation: deckPulse 0.8s infinite;
+  border-color: #e8b94e;
+}
+.deck-pile.clickable:hover { transform: scale(1.1); box-shadow: 0 0 20px rgba(232,185,78,1); }
+@keyframes deckPulse {
+  0%,100% { box-shadow: 0 0 8px rgba(232,185,78,.6); }
+  50%     { box-shadow: 0 0 20px rgba(232,185,78,1); }
+}
 .played-pile { background: none; border: none; width: 76px; height: 104px; }
 .played-pile .card { animation: playedGlow 1.2s ease-out; }
 @keyframes playedGlow {
@@ -147,6 +157,25 @@ input:focus { border-color: #e8b94e; }
 }
 @keyframes pendingPulse { 0%,100% { box-shadow: 0 0 10px rgba(192,56,58,.6); } 50% { box-shadow: 0 0 20px rgba(192,56,58,1); } }
 #pending-banner:empty { display: none; }
+
+/* --- Center choice modal (General Store, Kit Carlson, Lucky Duke pick) --- */
+#choice-modal {
+  position: absolute;
+  top: 10px; left: 50%; transform: translateX(-50%);
+  background: rgba(26,14,8,.96);
+  border: 2px solid #e8b94e;
+  border-radius: 12px;
+  padding: 14px 20px;
+  max-width: 90%;
+  z-index: 50;
+  box-shadow: 0 8px 24px rgba(0,0,0,.6);
+  display: flex; flex-direction: column; gap: 10px;
+  align-items: center;
+}
+#choice-modal:empty { display: none; }
+#choice-modal .choice-title { color: #e8b94e; font-weight: bold; font-size: 14px; letter-spacing: 1px; }
+#choice-modal .choice-cards { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+#choice-modal .choice-note { color: #c8a862; font-size: 11px; }
 
 /* ================= PLAYER CARDS (opponents) ================= */
 .player {

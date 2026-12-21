@@ -139,9 +139,63 @@ function renderGame() {
   renderOpponents();
   renderMe();
   renderCenter();
+  renderChoiceModal();
   renderLog();
   renderEndOverlay();
   positionOpponents();
+}
+
+function renderChoiceModal() {
+  const modal = $('#choice-modal');
+  modal.innerHTML = '';
+  if (!state.pending || state.pending.responder !== myId) return;
+  const p = state.pending;
+  const me = state.players.find(pl => pl.id === myId);
+
+  if (p.type === 'general_store') {
+    modal.appendChild(el('div', 'choice-title', '🏪 잡화점 — 카드 하나 선택'));
+    const row = el('div', 'choice-cards');
+    p.cards.forEach(c => {
+      const cd = renderCard(c, 'hand-card');
+      cd.classList.add('playable');
+      cd.onclick = () => act({ type: 'pick_card', cardId: c.id });
+      row.appendChild(cd);
+    });
+    modal.appendChild(row);
+    return;
+  }
+  if (p.type === 'kit_carlson_pick') {
+    modal.appendChild(el('div', 'choice-title', '🔍 키트 칼슨 — 3장 중 2장 선택 (나머진 덱 위로)'));
+    if (!p.cards) return;
+    const selected = new Set();
+    const row = el('div', 'choice-cards');
+    p.cards.forEach(c => {
+      const cd = renderCard(c, 'hand-card');
+      cd.classList.add('playable');
+      cd.onclick = () => {
+        if (selected.has(c.id)) { selected.delete(c.id); cd.classList.remove('selected'); }
+        else if (selected.size < 2) { selected.add(c.id); cd.classList.add('selected'); }
+      };
+      row.appendChild(cd);
+    });
+    modal.appendChild(row);
+    const confirm = el('button', 'primary', '2장 선택 확정');
+    confirm.onclick = () => { if (selected.size !== 2) return toast('2장 선택'); act({ type: 'pick_cards', cardIds: [...selected] }); };
+    modal.appendChild(confirm);
+    return;
+  }
+  if (p.type === 'draw_check' && me?.character?.id === 'lucky_duke' && p.flips && p.flips.length >= 1 && !p.resolved) {
+    modal.appendChild(el('div', 'choice-title', `🍀 러키 듀크 — 유리한 결과 선택 (${p.label})`));
+    const row = el('div', 'choice-cards');
+    p.flips.forEach(c => {
+      const cd = renderCard(c, 'hand-card');
+      cd.classList.add('playable');
+      cd.onclick = () => act({ type: 'lucky_duke_pick', cardId: c.id });
+      row.appendChild(cd);
+    });
+    modal.appendChild(row);
+    return;
+  }
 }
 
 window.addEventListener('resize', () => { if (state) positionOpponents(); });
@@ -360,35 +414,11 @@ function renderPendingPrompt(me, myPriv, box) {
     return;
   }
   if (p.type === 'general_store') {
-    box.append(el('div','','잡화점 — 하나 선택'));
-    const choices = el('div', 'split');
-    p.cards.forEach(c => {
-      const cd = renderCard(c, 'hand-card');
-      cd.classList.add('playable');
-      cd.onclick = () => act({type:'pick_card', cardId:c.id});
-      choices.appendChild(cd);
-    });
-    box.appendChild(choices);
+    box.append(el('div','','🏪 잡화점 — 중앙 모달에서 하나 선택'));
     return;
   }
   if (p.type === 'kit_carlson_pick') {
-    box.append(el('div','','키트 — 3장 중 2장 선택'));
-    if (!p.cards) return;
-    const selected = new Set();
-    const container = el('div', 'split');
-    p.cards.forEach(c => {
-      const cd = renderCard(c, 'hand-card');
-      cd.classList.add('playable');
-      cd.onclick = () => {
-        if (selected.has(c.id)) { selected.delete(c.id); cd.classList.remove('selected'); }
-        else if (selected.size < 2) { selected.add(c.id); cd.classList.add('selected'); }
-      };
-      container.appendChild(cd);
-    });
-    box.appendChild(container);
-    const confirm = el('button','primary','2장 선택 확정');
-    confirm.onclick = () => { if (selected.size !== 2) return toast('2장 선택'); act({ type:'pick_cards', cardIds:[...selected] }); };
-    box.appendChild(confirm);
+    box.append(el('div','','🔍 키트 — 중앙 모달에서 2장 선택'));
     return;
   }
   if (p.type === 'black_jack_choice') {
@@ -405,6 +435,16 @@ function renderPendingPrompt(me, myPriv, box) {
     box.appendChild(b1); box.appendChild(b2);
     return;
   }
+  if (p.type === 'draw_check') {
+    const isLucky = me.character?.id === 'lucky_duke';
+    if (isLucky && p.flips && p.flips.length >= 1 && !p.resolved) {
+      box.append(el('div','','🍀 러키 듀크 — 중앙 모달에서 1장 선택'));
+      return;
+    }
+    const flipsStr = p.flipsAllowed > 1 ? ` (${p.flipCount + 1}/${p.flipsAllowed}회차)` : '';
+    box.append(el('div','',`🎯 ${p.label} — 덱 클릭!${flipsStr}`));
+    return;
+  }
 }
 
 function sidHeal() {
@@ -416,6 +456,19 @@ function sidHeal() {
 // ---------- center table ----------
 function renderCenter() {
   $('#deck-count').textContent = state.deckCount;
+
+  // Make deck pile clickable during draw_check
+  const deckPile = document.querySelector('.deck-pile');
+  deckPile.classList.remove('clickable');
+  deckPile.onclick = null;
+  if (state.pending && state.pending.type === 'draw_check' && state.pending.responder === myId) {
+    const isLucky = state.me && state.players.find(p => p.id === myId)?.character?.id === 'lucky_duke';
+    const needClick = !isLucky || !state.pending.flips || state.pending.flips.length === 0 || state.pending.flipsAllowed > state.pending.flipCount;
+    if (needClick && !state.pending.resolved) {
+      deckPile.classList.add('clickable');
+      deckPile.onclick = () => act({ type: 'click_draw' });
+    }
+  }
 
   const playedPile = $('#played-pile');
   playedPile.innerHTML = '<div class="pile-label">최근 플레이</div>';
@@ -461,6 +514,7 @@ function renderCenter() {
       general_store:     '잡화점 선택',
       kit_carlson_pick:  '키트 선택',
       black_jack_choice: '블랙잭 선택',
+      draw_check:        '🎯 ' + (state.pending.label || '뽑기'),
     }[state.pending.type] || state.pending.type;
     pb.textContent = `${label} — ${r?.name || '?'}`;
   }
