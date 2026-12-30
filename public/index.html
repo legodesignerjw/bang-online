@@ -1,103 +1,78 @@
 <!doctype html>
 <html lang="ko">
 <head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width,initial-scale=1" />
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#211d18">
 <title>Bang! Online</title>
-<link rel="stylesheet" href="/style.css" />
+<link rel="stylesheet" href="/style.css">
 </head>
 <body>
-
-<!-- ==================== LOBBY ==================== -->
 <div id="lobby" class="screen">
   <div class="lobby-panel">
-    <h1 class="title">🤠 BANG!</h1>
-    <div class="subtitle">서부 총잡이 멀티플레이어</div>
-
+    <div class="brand-mark" aria-hidden="true">✦</div>
+    <h1 class="title">BANG<span>!</span></h1>
+    <div class="subtitle">O N L I N E</div>
     <div id="lobby-join" class="section">
-      <label class="field">
-        <span>이름</span>
-        <input id="name" maxlength="12" placeholder="닉네임" />
-      </label>
-      <div class="split">
-        <button id="btn-create" class="primary">방 만들기</button>
-        <div class="or">또는</div>
-        <input id="join-code" maxlength="4" placeholder="방 코드" class="code-input" />
+      <label class="field"><span>닉네임</span><input id="name" maxlength="12" autocomplete="nickname" placeholder="닉네임 입력"></label>
+      <button id="btn-create" class="primary wide">방 만들기</button>
+      <div class="or"><span>이미 방이 있나요?</span></div>
+      <label class="field"><span>방 코드</span></label>
+      <div class="split join-row">
+        <input id="join-code" maxlength="4" placeholder="ABCD" aria-label="방 코드" class="code-input">
         <button id="btn-join">입장</button>
       </div>
     </div>
-
     <div id="lobby-room" class="section hidden">
-      <div class="room-info">
-        방 코드: <span id="room-code"></span>
-        <div class="muted">위 코드를 친구에게 공유하세요</div>
-      </div>
+      <div class="room-info"><div>방 코드</div><span id="room-code"></span><div class="muted">친구에게 코드를 공유하세요.</div></div>
       <ul id="player-list"></ul>
-      <div class="split">
+      <div class="split lobby-controls">
         <button id="btn-start" class="primary hidden">게임 시작</button>
         <button id="btn-leave">나가기</button>
       </div>
       <div class="muted" id="start-hint"></div>
     </div>
-
-    <div id="err" class="err"></div>
+    <div id="err" class="err" role="status"></div>
   </div>
 </div>
-
-<!-- ==================== GAME ==================== -->
 <div id="game" class="screen hidden">
-
-  <!-- Top: arena with players + center table -->
-  <div id="arena">
-    <!-- Opponents positioned absolutely by JS -->
+  <header id="game-header">
+    <div class="game-brand">BANG<span>!</span> <small>ONLINE</small></div>
+    <div id="turn-banner" role="status" aria-live="polite"></div>
+    <div class="header-controls"><span id="game-room"></span><button id="btn-log" aria-expanded="true" aria-controls="log-pane">게임 기록</button></div>
+  </header>
+  <main id="arena" aria-label="게임 테이블">
     <div id="opponents"></div>
-
-    <!-- Center table -->
     <div id="table">
-      <div id="turn-banner"></div>
       <div id="table-piles">
-        <div class="pile deck-pile">
-          <div class="pile-label">덱</div>
-          <div class="pile-count" id="deck-count">0</div>
-        </div>
-        <div class="pile played-pile" id="played-pile">
-          <div class="pile-label">최근</div>
-        </div>
-        <div class="pile discard-pile" id="discard-pile">
-          <div class="pile-label">버린 더미</div>
-        </div>
+        <div class="pile deck-pile"><div class="pile-label">카드 덱</div><div class="deck-emblem" aria-hidden="true">✦</div><div class="pile-count" id="deck-count">0</div></div>
+        <div class="pile played-pile" id="played-pile"><div class="pile-label">최근 플레이</div></div>
+        <div class="pile discard-pile" id="discard-pile"><div class="pile-label">버린 더미</div></div>
       </div>
       <div id="reveal-slot"></div>
-      <div id="pending-banner"></div>
+      <div id="pending-banner" role="status" aria-live="polite"></div>
     </div>
-
-    <!-- Floating modal for General Store / Kit Carlson choices -->
     <div id="choice-modal"></div>
-  </div>
-
-  <!-- Bottom: me panel -->
-  <div id="me-panel">
+  </main>
+  <section id="me-panel" aria-label="내 카드와 행동">
     <div id="me-side">
       <div id="me-badge"></div>
       <div id="me-stats"></div>
-      <div id="me-inplay"></div>
+      <div id="me-inplay" aria-label="내 장착 카드"></div>
     </div>
     <div id="me-main">
+      <div class="hand-heading"><span>내 손패</span><span id="hand-count"></span><span id="hand-hint"></span></div>
       <div id="me-hand"></div>
       <div id="me-actions"></div>
     </div>
-  </div>
-
-  <!-- Log sidebar -->
-  <div id="log-pane">
-    <div class="log-head">로그</div>
+  </section>
+  <aside id="log-pane" aria-label="게임 기록">
+    <div class="log-head">게임 기록 <button id="btn-close-log" aria-label="게임 기록 닫기">×</button></div>
     <div id="log"></div>
-    <div class="attribution">Icons: <a href="https://game-icons.net/" target="_blank">game-icons.net</a> CC BY 3.0</div>
-  </div>
-
-  <div id="toast" class="hidden"></div>
+    <div class="attribution">Icons: <a href="https://game-icons.net/" target="_blank" rel="noopener">game-icons.net</a> · CC BY 3.0</div>
+  </aside>
 </div>
-
+<div id="toast" class="hidden" role="alert"></div>
 <script src="/icons.js"></script>
 <script src="/app.js"></script>
 </body>
