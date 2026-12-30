@@ -49,20 +49,24 @@ const COUNTS = {
 const SUITS = ['hearts','diamonds','clubs','spades'];
 const RANKS = ['A','2','3','4','5','6','7','8','9','10','J','Q','K'];
 
-let nextId = 1;
-export function buildDeck() {
-  const d = [];
-  for (const [type, n] of Object.entries(COUNTS)) {
-    for (let i = 0; i < n; i++) {
-      d.push({
-        id: 'c' + nextId++,
-        type,
-        suit: SUITS[Math.floor(Math.random()*4)],
-        rank: RANKS[Math.floor(Math.random()*13)],
-      });
-    }
+// Prototype deck: generate metadata once deterministically. Only the order is
+// randomized per game. This is NOT a transcription of the commercial deck.
+// A project owner can supply their own authorized card-definition array.
+function prototypeDefinitions() {
+  let seed = 0x13c77b31;
+  const next = n => { seed = (Math.imul(seed,1664525)+1013904223)>>>0; return Math.floor((seed/4294967296)*n); };
+  const definitions=[];
+  for (const [type,n] of Object.entries(COUNTS)) {
+    for(let i=0;i<n;i++) definitions.push(Object.freeze({type,suit:SUITS[next(4)],rank:RANKS[next(13)]}));
   }
-  return shuffle(d);
+  return Object.freeze(definitions);
+}
+const DEFAULT_DEFINITIONS=prototypeDefinitions();
+let nextId=1;
+export function buildDeck(definitions=DEFAULT_DEFINITIONS) {
+  if (!Array.isArray(definitions) || definitions.length!==80 || !definitions.every(c=>c && Object.hasOwn(META,c.type) && SUITS.includes(c.suit) && RANKS.includes(c.rank))) throw new Error('올바른 카드 정의 80장이 필요합니다');
+  for(const [type,count] of Object.entries(COUNTS)) if(definitions.filter(c=>c.type===type).length!==count) throw new Error('카드 종류별 개수가 맞지 않습니다: '+type);
+  return shuffle(definitions.map(c=>({id:'c'+nextId++,type:c.type,suit:c.suit,rank:c.rank})));
 }
 
 export function shuffle(arr) {
@@ -76,11 +80,11 @@ export function shuffle(arr) {
 
 export const CHARACTERS = [
   { id:'bart_cassidy',    name:'Bart Cassidy',    hp:4, ability:'피해를 입을 때마다 즉시 1장 드로우' },
-  { id:'black_jack',      name:'Black Jack',      hp:4, ability:'드로우 2번째 카드가 ♥/♦ 면 1장 추가' },
+  { id:'black_jack',      name:'Black Jack',      hp:4, ability:'드로우 2번째 카드를 공개하고 ♥/♦ 면 1장 추가' },
   { id:'calamity_janet',  name:'Calamity Janet',  hp:4, ability:'Bang! ↔ Missed! 상호 치환' },
   { id:'el_gringo',       name:'El Gringo',       hp:3, ability:'플레이어 공격으로 피해 입으면 가해자 손패 1장 뺏음' },
   { id:'jesse_jones',     name:'Jesse Jones',     hp:4, ability:'드로우 첫 장을 다른 사람 손에서 뽑을 수 있음' },
-  { id:'jourdonnais',     name:'Jourdonnais',     hp:4, ability:'상시 배럴 (Barrel 카드까지 장착 시 Bang! 당 2번 뽑기, 하나라도 ♥면 회피)' },
+  { id:'jourdonnais',     name:'Jourdonnais',     hp:4, ability:'상시 배럴 (장착한 배럴과 별개로 각각 판정, 성공마다 방어 1회)' },
   { id:'kit_carlson',     name:'Kit Carlson',     hp:4, ability:'드로우 시 덱 위 3장 중 2장 선택' },
   { id:'lucky_duke',      name:'Lucky Duke',      hp:4, ability:'"뽑기" 효과 시 2장 뒤집고 선택' },
   { id:'paul_regret',     name:'Paul Regret',     hp:3, ability:'다른 사람이 자신을 거리 +1 로 봄' },

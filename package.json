@@ -4,7 +4,8 @@
   "type": "module",
   "description": "Bang! online multiplayer",
   "scripts": {
-    "start": "node server/index.js"
+    "start": "node server/index.js",
+    "test": "node tests/regression.mjs && node tests/bots.mjs"
   },
   "dependencies": {
     "ws": "^8.18.0"

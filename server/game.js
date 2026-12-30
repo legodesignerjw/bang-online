@@ -5,7 +5,7 @@ import { C, META, CHARACTERS, buildDeck, shuffle } from './cards.js';
 // ============================================================
 
 export class Game {
-  constructor(players) {
+  constructor(players, cardDefinitions) {
     this.players = players.map(p => ({
       id: p.id, name: p.name, seat: 0,
       role: null, character: null,
@@ -25,6 +25,8 @@ export class Game {
     this.winner = null;            // 'sheriff' | 'outlaws' | 'renegade'
     this.lastPlay = null;          // {by, card, target?, label} - persists until next play
     this.lastReveal = null;        // {by, card, label} - transient (Black Jack, Draw! flips)
+    this.revision = 0;
+    this.cardDefinitions = cardDefinitions;
     this.setup();
   }
 
@@ -56,7 +58,7 @@ export class Game {
     });
 
     // deck + opening hand (= maxHp)
-    this.deck = buildDeck();
+    this.deck = buildDeck(this.cardDefinitions);
     this.players.forEach(p => {
       for (let i = 0; i < p.maxHp; i++) p.hand.push(this.drawFromDeck());
     });
@@ -80,29 +82,6 @@ export class Game {
     return this.deck.shift();
   }
 
-  // "Draw!" effect: flip one card into discard, return it.
-  // Lucky Duke flips 2, picks the preferred outcome.
-  flipDraw(player, predicate, label) {
-    if (player.character.id === 'lucky_duke') {
-      const a = this.drawFromDeck(); const b = this.drawFromDeck();
-      if (!a) return null;
-      if (!b) { this.discard.push(a); this.lastReveal = { by: player.id, card: a, label: `${label || 'Draw!'}` }; return a; }
-      const pickA = predicate ? predicate(a) : true;
-      const pick = pickA ? a : b;
-      const other = pickA ? b : a;
-      this.discard.push(other);
-      this.discard.push(pick);
-      this.lastReveal = { by: player.id, card: pick, label: `${label || 'Draw!'} (러키 듀크 2택)`, extraCard: other };
-      this.log.push(`${player.name} 러키 듀크: ${a.rank}${suitChar(a.suit)} / ${b.rank}${suitChar(b.suit)} → ${pick.rank}${suitChar(pick.suit)} 채택`);
-      return pick;
-    }
-    const c = this.drawFromDeck();
-    if (!c) return null;
-    this.discard.push(c);
-    this.lastReveal = { by: player.id, card: c, label: label || 'Draw!' };
-    return c;
-  }
-
   // ------------------------ distance -----------------------
   distance(from, to) {
     const alive = this.alivePlayers().sort((a,b) => a.seat - b.seat);
@@ -111,9 +90,11 @@ export class Game {
     const n = alive.length;
     let d = Math.min(Math.abs(fi - ti), n - Math.abs(fi - ti));
     // Mustang / Paul Regret: target is seen +1 further
-    if (this.hasInPlay(to, 'mustang') || to.character.id === 'paul_regret') d += 1;
+    if (this.hasInPlay(to, 'mustang')) d += 1;
+    if (to.character.id === 'paul_regret') d += 1;
     // Scope / Rose Doolan: source sees others -1 closer
-    if (this.hasInPlay(from, 'scope') || from.character.id === 'rose_doolan') d -= 1;
+    if (this.hasInPlay(from, 'scope')) d -= 1;
+    if (from.character.id === 'rose_doolan') d -= 1;
     return Math.max(1, d);
   }
 
@@ -130,6 +111,8 @@ export class Game {
     const p = this.currentPlayer();
     if (!p.alive) { this.advanceTurn(); return; }
     this.bangsPlayed = 0;
+    this.lastReveal = null;
+    this._skipThisTurn = false;
 
     // Queue turn-start Draw! checks (player clicks deck to resolve each)
     if (this.getInPlay(p, 'dynamite')) {
@@ -181,9 +164,13 @@ export class Game {
   action(playerId, act) {
     if (this.ended) throw new Error('게임 종료됨');
     const p = this.getPlayer(playerId);
-    if (!p || !p.alive) throw new Error('플레이어 없음/사망');
+    const deathChoice = this.pending[0]?.type === 'death_discard' && this.pending[0].responder === playerId;
+    if (!p || (!p.alive && !deathChoice)) throw new Error('플레이어 없음/사망');
 
-    if (this.pending.length > 0) {
+    // Healing is allowed between effects even when another player owns the turn.
+    if (act.type === 'sid_heal' && this.pending.length === 0) {
+      this.actSidHeal(p, act);
+    } else if (this.pending.length > 0) {
       this.respondPending(p, act);
     } else {
       if (p !== this.currentPlayer()) throw new Error('지금 당신 턴 아님');
@@ -191,7 +178,6 @@ export class Game {
       else if (act.type === 'play')     this.actPlay(p, act);
       else if (act.type === 'discard')  this.actDiscard(p, act);
       else if (act.type === 'end_turn') this.actEndTurn(p);
-      else if (act.type === 'sid_heal') this.actSidHeal(p, act);
       else throw new Error('알 수 없는 액션');
     }
 
@@ -199,6 +185,7 @@ export class Game {
     if (!this.ended && this.pending.length === 0 && !this.currentPlayer().alive) {
       this.advanceTurn();
     }
+    this.revision++;
   }
 
   // ---- Phase 1: Draw ----
@@ -206,17 +193,16 @@ export class Game {
     if (this.phase !== 'draw') throw new Error('지금 드로우 페이즈 아님');
 
     // Kit Carlson: look 3 pick 2
-    if (p.character.id === 'kit_carlson' && !act.chosen) {
+    if (p.character.id === 'kit_carlson') {
       const look = [this.drawFromDeck(), this.drawFromDeck(), this.drawFromDeck()].filter(Boolean);
+      if (look.length <= 2) {
+        p.hand.push(...look); this.afterDraw(p, look.length); this.phase = 'play'; return;
+      }
       this.pending.push({
         type: 'kit_carlson_pick',
         responder: p.id,
         cards: look,
       });
-      return;
-    }
-    if (p.character.id === 'kit_carlson' && act.chosen) {
-      // handled in respondPending
       return;
     }
 
@@ -228,8 +214,10 @@ export class Game {
       const c = t.hand.splice(idx, 1)[0];
       p.hand.push(c);
       this.log.push(`${p.name} (제시 존스) ${t.name} 손에서 1장 훔침`);
-      p.hand.push(this.drawFromDeck());
-      this.afterDraw(p, 1);
+      this.onSuzyCheck(t);
+      const second = this.drawFromDeck();
+      if (second) p.hand.push(second);
+      this.afterDraw(p, second ? 2 : 1);
       this.phase = 'play';
       return;
     }
@@ -238,8 +226,9 @@ export class Game {
     if (p.character.id === 'pedro_ramirez' && act.pedroDiscard && this.discard.length > 0) {
       p.hand.push(this.discard.pop());
       this.log.push(`${p.name} (페드로) 버린 더미에서 1장`);
-      p.hand.push(this.drawFromDeck());
-      this.afterDraw(p, 1);
+      const second = this.drawFromDeck();
+      if (second) p.hand.push(second);
+      this.afterDraw(p, second ? 2 : 1);
       this.phase = 'play';
       return;
     }
@@ -249,9 +238,7 @@ export class Game {
     const c2 = this.drawFromDeck();
     if (c1) p.hand.push(c1);
     if (c2) p.hand.push(c2);
-    // Black Jack: optional reveal of 2nd card. He sees it and decides.
-    //   Reveal ♥/♦ → +1 bonus draw. Reveal ♣/♠ → no bonus, but info leaked.
-    //   Skip → no bonus, no info.
+    // Black Jack: reveal the second card, then draw a bonus only if red.
     if (p.character.id === 'black_jack' && c2) {
       this.pending.push({ type: 'black_jack_choice', responder: p.id, secondCard: c2 });
       this.afterDraw(p, 2);
@@ -282,6 +269,9 @@ export class Game {
     }
     if (meta.reactive && effectiveType !== C.BANG) throw new Error('지금 반응 카드 낼 수 없음');
 
+    // Validate every target and cost before mutating hand, discard or lastPlay.
+    this.validatePlay(p, card, effectiveType, targetId, act.cardTarget);
+
     // blue (equipment)
     if (meta.kind === 'blue') {
       p.hand.splice(idx, 1);
@@ -311,7 +301,37 @@ export class Game {
       case C.MISSED:        throw new Error('Missed! 는 혼자 낼 수 없음');
       default: throw new Error('이 카드 효과 미구현: ' + effectiveType);
     }
-    this.onSuzyCheck(p);
+    if (effectiveType !== C.DUEL && effectiveType !== C.GENERAL_STORE) this.onSuzyCheck(p);
+  }
+
+  validatePlay(p, card, effectiveType, targetId, cardTargetId) {
+    const meta = META[card.type];
+    if (meta.kind === 'blue') {
+      const slot = meta.slot;
+      if (slot === 'jail') {
+        const t = this.getPlayer(targetId);
+        if (!t || !t.alive || t === p || t.role === 'sheriff' || this.hasInPlay(t, 'jail')) throw new Error('감옥 대상 불가');
+      } else if (slot === 'weapon') {
+        if (p.inPlay.some(c => c.type === card.type)) throw new Error('같은 무기 이미 장착');
+      } else if (this.hasInPlay(p, slot)) throw new Error('같은 장비 이미 장착');
+      return;
+    }
+    if (effectiveType === C.MISSED) throw new Error('Missed! 는 혼자 낼 수 없음');
+    if ([C.BANG, C.DUEL, C.PANIC, C.CAT_BALOU].includes(effectiveType)) {
+      const t = this.getPlayer(targetId);
+      if (!t || !t.alive || (t === p && [C.BANG,C.DUEL].includes(effectiveType))) throw new Error('잘못된 대상');
+      if (effectiveType === C.BANG) {
+        if (this.distance(p,t) > this.weaponRange(p)) throw new Error('사거리 밖');
+        const w = this.getInPlay(p,'weapon');
+        if (this.bangsPlayed && !(w && META[w.type].unlimited) && p.character.id !== 'willy_the_kid') throw new Error('턴당 Bang! 1회 제한');
+      }
+      if (effectiveType === C.PANIC && t !== p && this.distance(p,t) > 1) throw new Error('공포!는 거리 1 전용');
+      if ([C.PANIC,C.CAT_BALOU].includes(effectiveType)) {
+        if (cardTargetId === 'hand') {
+          if (t.hand.length <= (t === p ? 1 : 0)) throw new Error('손패 없음');
+        } else if (!cardTargetId || !t.inPlay.some(c => c.id === cardTargetId)) throw new Error('그 카드 없음');
+      }
+    }
   }
 
   // ---- equip blue card ----
@@ -319,6 +339,7 @@ export class Game {
     const slot = META[card.type].slot;
     if (slot === 'weapon') {
       const cur = p.inPlay.find(c => META[c.type].slot === 'weapon');
+      if (cur?.type === card.type) throw new Error('같은 무기 이미 장착');
       if (cur) { this.discard.push(cur); p.inPlay = p.inPlay.filter(c => c !== cur); }
       p.inPlay.push(card);
       this.log.push(`${p.name} ${META[card.type].ko} 장착`);
@@ -364,11 +385,11 @@ export class Game {
 
   // ---- Beer ----
   playBeer(p, card) {
-    if (this.alivePlayers().length <= 2) throw new Error('2명 남으면 맥주 효과 없음');
-    if (p.hp >= p.maxHp) throw new Error('HP 가 이미 최대');
     this.discard.push(card);
-    p.hp++;
-    this.log.push(`${p.name} 맥주, HP ${p.hp}/${p.maxHp}`);
+    if (this.alivePlayers().length > 2 && p.hp < p.maxHp) {
+      p.hp++;
+      this.log.push(`${p.name} 맥주, HP ${p.hp}/${p.maxHp}`);
+    } else this.log.push(`${p.name} 맥주 사용 (회복 효과 없음)`);
   }
 
   playDraws(p, card, n, label) {
@@ -392,8 +413,8 @@ export class Game {
   // ---- Panic! (steal, range 1) ----
   playPanic(p, card, targetId, cardTargetId) {
     const t = this.getPlayer(targetId);
-    if (!t || !t.alive || t === p) throw new Error('잘못된 대상');
-    if (this.distance(p, t) > 1) throw new Error('공포!는 거리 1 전용');
+    if (!t || !t.alive) throw new Error('잘못된 대상');
+    if (t !== p && this.distance(p, t) > 1) throw new Error('공포!는 거리 1 전용');
     this.discard.push(card);
     this.stealFrom(p, t, cardTargetId, '공포!');
   }
@@ -401,7 +422,7 @@ export class Game {
   // ---- Cat Balou (force discard, any range) ----
   playCatBalou(p, card, targetId, cardTargetId) {
     const t = this.getPlayer(targetId);
-    if (!t || !t.alive || t === p) throw new Error('잘못된 대상');
+    if (!t || !t.alive) throw new Error('잘못된 대상');
     this.discard.push(card);
     this.discardFrom(p, t, cardTargetId, '캣 벨루');
   }
@@ -457,8 +478,11 @@ export class Game {
       const c = this.drawFromDeck();
       if (c) faceUp.push(c);
     }
+    if (!faceUp.length) { this.onSuzyCheck(p); return; }
+    pickOrder.length = faceUp.length;
     this.pending.push({
       type: 'general_store',
+      source: p.id,
       responder: pickOrder[0],
       pickOrder, pickedIdx: 0,
       cards: faceUp,
@@ -496,6 +520,7 @@ export class Game {
       this.pending.push({
         type: 'gatling_reaction',
         source: p.id, responder: o.id,
+        missedNeeded: 1, missedGot: 0,
         barrelUsed: false, jourdonnaisUsed: false,
       });
     }
@@ -518,6 +543,7 @@ export class Game {
   // ---- Discard phase ----
   actDiscard(p, act) {
     if (this.phase !== 'discard') throw new Error('지금 버리기 페이즈 아님');
+    if (p.hand.length <= p.hp) throw new Error('더 버릴 필요 없음');
     const idx = p.hand.findIndex(c => c.id === act.cardId);
     if (idx < 0) throw new Error('손에 그 카드 없음');
     this.discard.push(p.hand.splice(idx, 1)[0]);
@@ -568,6 +594,8 @@ export class Game {
     if (top.type === 'kit_carlson_pick')     return this.respKitCarlson(p, top, act);
     if (top.type === 'black_jack_choice')    return this.respBlackJack(p, top, act);
     if (top.type === 'draw_check')           return this.respDrawCheck(p, top, act);
+    if (top.type === 'rescue')               return this.respRescue(p, top, act);
+    if (top.type === 'death_discard')        return this.respDeathDiscard(p, top, act);
     throw new Error('알 수 없는 pending 응답');
   }
 
@@ -577,19 +605,25 @@ export class Game {
 
     if (act.type === 'click_draw') {
       if (item.resolved) throw new Error('이미 뽑기 완료');
-      if (isLucky && !item.flips) {
-        // First click: flip 2
-        const a = this.drawFromDeck(); const b = this.drawFromDeck();
-        if (a) this.discard.push(a);
-        if (b) this.discard.push(b);
-        item.flips = [a, b].filter(Boolean);
-        this.lastReveal = { by: p.id, card: a, label: `${item.label} (러키 듀크 2택)`, extraCard: b };
+      if (isLucky) {
+        if (item.flips) throw new Error('공개한 카드 중 하나를 먼저 선택');
+        const a = this.drawFromDeck(), b = this.drawFromDeck();
+        item.flips = [a,b].filter(Boolean);
+        if (item.flips.length < 2) {
+          item.resolved = true;
+          if (a) this.discard.push(a);
+          if (a) this.lastReveal = { by:p.id, card:a, label:item.label };
+          this._resolveDrawCheck(p,item,a || null);
+          return;
+        }
+        // Reserve both drawn cards until the player selects a result.
+        this.lastReveal = { by:p.id, card:a, label:`${item.label} (러키 듀크 2택)`, extraCard:b, awaitingChoice:true };
         this.log.push(`${p.name} (러키) 2장: ${a.rank}${suitChar(a.suit)} / ${b.rank}${suitChar(b.suit)}`);
-        return; // wait for pick
+        return;
       }
       // Normal: single flip
       const flip = this.drawFromDeck();
-      if (!flip) return;
+      if (!flip) { item.resolved = true; this._resolveDrawCheck(p,item,null); return; }
       this.discard.push(flip);
       item.flips = [flip];
       item.resolved = true;
@@ -600,11 +634,12 @@ export class Game {
     }
 
     if (act.type === 'lucky_duke_pick') {
-      if (!item.flips || item.flips.length < 1) throw new Error('뽑기 먼저');
+      if (!isLucky || !item.flips || item.flips.length !== 2) throw new Error('뽑기 먼저');
       if (item.resolved) throw new Error('이미 선택 완료');
       const picked = item.flips.find(c => c.id === act.cardId);
       if (!picked) throw new Error('카드 없음');
       item.resolved = true;
+      this.discard.push(...item.flips.filter(c=>c.id!==picked.id),picked);
       this.lastReveal = { by: p.id, card: picked, label: `${item.label} 선택` };
       this.log.push(`${p.name} (러키) ${picked.rank}${suitChar(picked.suit)} 채택`);
       this._resolveDrawCheck(p, item, picked);
@@ -623,11 +658,12 @@ export class Game {
       const dyn = this.getInPlay(p, 'dynamite');
       if (dyn) {
         p.inPlay = p.inPlay.filter(c => c !== dyn);
-        const explodes = flip.suit === 'spades' && rankVal(flip.rank) >= 2 && rankVal(flip.rank) <= 9;
+        const explodes = flip?.suit === 'spades' && rankVal(flip.rank) >= 2 && rankVal(flip.rank) <= 9;
         if (explodes) {
           this.discard.push(dyn);
           this.log.push(`${p.name} 다이너마이트 폭발! 3 피해`);
-          this.damage(p, 3, null);
+          this.damage(p, 3, null, { turnStart:true });
+          return;
         } else {
           const next = this.nextAlive(p, 1);
           next.inPlay.push(dyn);
@@ -644,7 +680,7 @@ export class Game {
       if (jail) {
         p.inPlay = p.inPlay.filter(c => c !== jail);
         this.discard.push(jail);
-        if (flip.suit === 'hearts') {
+        if (flip?.suit === 'hearts') {
           this.log.push(`${p.name} 감옥 탈출`);
         } else {
           this.log.push(`${p.name} 감옥에 갇혀 턴 스킵`);
@@ -656,28 +692,13 @@ export class Game {
     }
 
     if (sub === 'barrel_bang' || sub === 'barrel_gatling') {
-      // find the outer bang/gatling pending (should be right below this one)
       const outer = this.pending[1];
-      // Track per-flip for this barrel session
-      item.flipCount = (item.flipCount || 0) + 1;
-      if (flip.suit === 'hearts') item.gotHeart = true;
-
-      const needMore = item.flipsAllowed > item.flipCount;
-      if (needMore) {
-        // Prep for another click
-        item.resolved = false;
-        item.flips = null;
-        return;
-      }
-      // Done with flips
-      this.pending.shift(); // remove draw_check
-      if (outer && (outer.type === 'bang_reaction' || outer.type === 'gatling_reaction')) {
-        if (item.gotHeart) {
-          outer.missedGot = (outer.missedGot || 0) + 1;
-          if (outer.missedGot >= outer.missedNeeded) {
-            this.log.push(`${p.name} ${outer.type === 'bang_reaction' ? 'Bang!' : '개틀링'} 회피`);
-            this.pending.shift(); // remove outer too
-          }
+      this.pending.shift();
+      if (outer && (outer.type === 'bang_reaction' || outer.type === 'gatling_reaction') && flip?.suit === 'hearts') {
+        outer.missedGot++;
+        if (outer.missedGot >= outer.missedNeeded) {
+          this.log.push(`${p.name} 공격 회피`);
+          this.pending.shift();
         }
       }
       return;
@@ -699,36 +720,25 @@ export class Game {
       this.phase = 'play';
       return;
     }
-    if (act.type === 'bj_skip') {
-      this.log.push(`${p.name} (블랙잭) 2번째 카드 비공개`);
-      this.pending.shift();
-      this.phase = 'play';
-      return;
-    }
     throw new Error('응답 타입 오류');
+  }
+
+  startBarrel(p, item, act) {
+    const physical = this.hasInPlay(p,'barrel') && !item.barrelUsed;
+    const innate = p.character.id === 'jourdonnais' && !item.jourdonnaisUsed;
+    const which = act.which || (physical ? 'physical' : 'innate');
+    if (which === 'physical' && physical) item.barrelUsed = true;
+    else if (which === 'innate' && innate) item.jourdonnaisUsed = true;
+    else throw new Error('사용할 수 없는 배럴 판정');
+    this.pending.unshift({
+      type:'draw_check', subtype:item.type==='bang_reaction'?'barrel_bang':'barrel_gatling',
+      responder:p.id, label:which==='innate'?'주르도네 ♥?':'배럴 ♥?', flipsAllowed:1, flipCount:0
+    });
   }
 
   // Bang! ← Missed!
   respBang(p, item, act) {
-    if (act.type === 'barrel_flip') {
-      if (item.barrelUsed) throw new Error('이미 배럴 사용');
-      const hasBarrelCard = this.hasInPlay(p, 'barrel');
-      const isJourdonnais = p.character.id === 'jourdonnais';
-      if (!hasBarrelCard && !isJourdonnais) throw new Error('배럴 없음');
-      item.barrelUsed = true;
-      const flipsAllowed = (isJourdonnais && hasBarrelCard) ? 2 : 1;
-      // Push draw_check sub-pending (resolves before the outer bang_reaction)
-      this.pending.unshift({
-        type: 'draw_check',
-        subtype: 'barrel_bang',
-        responder: p.id,
-        label: flipsAllowed === 2 ? '배럴 ♥? (주르도네 ×2)' : '배럴 ♥?',
-        flipsAllowed,
-        flipCount: 0,
-        gotHeart: false,
-      });
-      return;
-    }
+    if (act.type === 'barrel_flip') return this.startBarrel(p,item,act);
     if (act.type === 'play_missed') {
       const i = p.hand.findIndex(c => c.id === act.cardId);
       if (i < 0) throw new Error('카드 없음');
@@ -759,24 +769,7 @@ export class Game {
 
   // Gatling reaction: play Missed! or lose 1 HP
   respGatling(p, item, act) {
-    if (act.type === 'barrel_flip') {
-      if (item.barrelUsed) throw new Error('이미 배럴 사용');
-      const hasBarrelCard = this.hasInPlay(p, 'barrel');
-      const isJourdonnais = p.character.id === 'jourdonnais';
-      if (!hasBarrelCard && !isJourdonnais) throw new Error('배럴 없음');
-      item.barrelUsed = true;
-      const flipsAllowed = (isJourdonnais && hasBarrelCard) ? 2 : 1;
-      this.pending.unshift({
-        type: 'draw_check',
-        subtype: 'barrel_gatling',
-        responder: p.id,
-        label: flipsAllowed === 2 ? '배럴 ♥? (주르도네 ×2)' : '배럴 ♥?',
-        flipsAllowed,
-        flipCount: 0,
-        gotHeart: false,
-      });
-      return;
-    }
+    if (act.type === 'barrel_flip') return this.startBarrel(p,item,act);
     if (act.type === 'play_missed') {
       const i = p.hand.findIndex(c => c.id === act.cardId);
       if (i < 0) throw new Error('카드 없음');
@@ -839,7 +832,6 @@ export class Game {
       p.hand.splice(i, 1);
       this.discard.push(c);
       this.lastPlay = { by: p.id, card: c, label: 'Bang! (결투)' };
-      this.onSuzyCheck(p);
       this.log.push(`${p.name} 결투 반격 Bang!`);
       // swap active shooter
       const otherId = item.activeShooter;
@@ -849,10 +841,9 @@ export class Game {
     }
     if (act.type === 'take_hit') {
       this.pending.shift();
-      // damage comes from the one who banged last (activeShooter)
-      const src = this.getPlayer(item.activeShooter);
+      const src = item.source === p.id ? null : this.getPlayer(item.source);
       this.log.push(`${p.name} 결투 패배`);
-      this.damage(p, 1, src);
+      this.damage(p,1,src,{duelPlayers:[p.id,item.activeShooter]});
       return;
     }
     throw new Error('응답 타입 오류');
@@ -867,8 +858,10 @@ export class Game {
     p.hand.push(chosen);
     this.log.push(`${p.name} 잡화점에서 ${META[chosen.type].ko} 선택`);
     item.pickedIdx++;
-    if (item.pickedIdx >= item.pickOrder.length) {
+    if (item.pickedIdx >= item.pickOrder.length || !item.cards.length) {
       this.pending.shift();
+      const source = this.getPlayer(item.source);
+      if (source) this.onSuzyCheck(source);
     } else {
       item.responder = item.pickOrder[item.pickedIdx];
     }
@@ -878,6 +871,7 @@ export class Game {
   respKitCarlson(p, item, act) {
     if (act.type !== 'pick_cards') throw new Error('잘못된 응답');
     if (!Array.isArray(act.cardIds) || act.cardIds.length !== 2) throw new Error('2장 선택');
+    if (new Set(act.cardIds).size !== 2 || !act.cardIds.every(id=>item.cards.some(c=>c.id===id))) throw new Error('서로 다른 카드 2장 선택');
     const picked = [];
     for (const id of act.cardIds) {
       const i = item.cards.findIndex(c => c.id === id);
@@ -893,89 +887,127 @@ export class Game {
   }
 
   // ---- damage / death ----
-  damage(target, amount, source) {
+  // A hit has one continuation. If a choice is required, suspend that hit and
+  // finish it before resuming any later response or turn-start check.
+  damage(target, amount, source, context = {}) {
+    if (!target.alive) return;
+    if (source === target) source = null;
     target.hp -= amount;
     if (target.hp > 0) {
-      // Bart Cassidy
-      if (target.character.id === 'bart_cassidy') {
-        for (let i = 0; i < amount; i++) {
-          const c = this.drawFromDeck();
-          if (c) target.hand.push(c);
-        }
-        this.log.push(`${target.name} (바트) 피해 ${amount}장 드로우`);
-      }
-      // El Gringo
-      if (target.character.id === 'el_gringo' && source && source.hand.length > 0) {
-        const idx = Math.floor(Math.random() * source.hand.length);
-        const stolen = source.hand.splice(idx, 1)[0];
-        target.hand.push(stolen);
-        this.log.push(`${target.name} (엘 그링고) ${source.name} 손에서 1장 뺏음`);
-      }
+      this.afterSurvivedDamage(target,amount,source,context);
       return;
     }
-    // Dying: give chance to save with Beer (only if 3+ alive)
-    // auto-play beers from hand; each heals +1 HP
-    if (this.alivePlayers().length >= 3) {
-      while (target.hp <= 0) {
-        const beerIdx = target.hand.findIndex(c => c.type === C.BEER);
-        if (beerIdx < 0) break;
-        this.discard.push(target.hand.splice(beerIdx, 1)[0]);
-        target.hp += 1;
-        this.log.push(`${target.name} 맥주 사용 → HP ${target.hp}`);
-      }
-    }
-    if (target.hp <= 0) this.onDeath(target, source);
+    if (this.canRescue(target)) {
+      this.pending.unshift({type:'rescue',responder:target.id,source:source?.id || null,amount,context});
+    } else this.onDeath(target,source,context);
   }
 
-  onDeath(dead, killer) {
-    dead.alive = false;
-    this.log.push(`${dead.name} 사망 — 역할: ${roleKo(dead.role)}`);
-    // Sheriff kills Deputy penalty
-    if (killer && killer.role === 'sheriff' && dead.role === 'deputy') {
-      this.log.push(`${killer.name} 부관 오사 — 보유 카드 전부 폐기`);
-      for (const c of killer.hand) this.discard.push(c);
-      for (const c of killer.inPlay) this.discard.push(c);
-      killer.hand = [];
-      killer.inPlay = [];
-    }
-    // Vulture Sam
-    const sam = this.alivePlayers().find(x => x.character.id === 'vulture_sam' && x !== dead);
-    if (sam) {
-      sam.hand.push(...dead.hand);
-      sam.hand.push(...dead.inPlay);
-      this.log.push(`${sam.name} (벌처) 사망자 카드 전부 흡수`);
-    } else {
-      for (const c of dead.hand) this.discard.push(c);
-      for (const c of dead.inPlay) this.discard.push(c);
-    }
-    dead.hand = [];
-    dead.inPlay = [];
+  canRescue(target) {
+    const beers = this.alivePlayers().length > 2 ? target.hand.filter(c=>c.type===C.BEER).length : 0;
+    const capacity = beers + (target.character.id === 'sid_ketchum' ? Math.floor((target.hand.length-beers)/2) : 0);
+    return capacity >= 1-target.hp;
+  }
 
-    // Bounty: outlaw killed by non-outlaw → killer draws 3
-    if (dead.role === 'outlaw' && killer && killer.alive) {
-      for (let i = 0; i < 3; i++) { const c = this.drawFromDeck(); if (c) killer.hand.push(c); }
+  respRescue(p,item,act) {
+    if (act.type === 'accept_death') {
+      this.pending.shift();
+      this.onDeath(p,this.getPlayer(item.source),item.context);
+      return;
+    }
+    if (act.type === 'rescue_beer') {
+      if (this.alivePlayers().length <= 2) throw new Error('맥주 효과 없음');
+      const i = p.hand.findIndex(c=>c.id===act.cardId && c.type===C.BEER);
+      if (i<0) throw new Error('맥주 없음');
+      this.discard.push(p.hand.splice(i,1)[0]); p.hp++;
+      this.log.push(`${p.name} 맥주 사용 → HP ${p.hp}`);
+    } else if (act.type==='sid_heal') {
+      this.actSidHeal(p,act);
+    } else throw new Error('생존 방법을 선택하세요');
+    if (p.hp>0) {
+      this.pending.shift();
+      this.afterSurvivedDamage(p,item.amount,this.getPlayer(item.source),item.context);
+    } else if (!this.canRescue(p)) {
+      this.pending.shift();
+      this.onDeath(p,this.getPlayer(item.source),item.context);
+    }
+  }
+
+  afterSurvivedDamage(target,amount,source,context={}) {
+    if (target.character.id==='bart_cassidy') {
+      for (let i=0;i<amount;i++) {
+        const c=this.drawFromDeck(); if (c) target.hand.push(c);
+      }
+      this.log.push(`${target.name} (바트) 피해 ${amount}장 드로우`);
+    }
+    if (target.character.id==='el_gringo' && source && source!==target && source.alive) {
+      for (let i=0;i<amount && source.hand.length;i++) {
+        const idx=Math.floor(Math.random()*source.hand.length);
+        target.hand.push(source.hand.splice(idx,1)[0]);
+        this.log.push(`${target.name} (엘 그링고) ${source.name} 손에서 1장 뺏음`);
+        if (!context.duelPlayers) this.onSuzyCheck(source);
+      }
+    }
+    if (!context.duelPlayers) this.onSuzyCheck(target);
+    this.finishDamageContext(context);
+  }
+
+  finishDamageContext(context={}) {
+    if (!this.ended && context.duelPlayers) {
+      for (const id of new Set(context.duelPlayers)) {
+        const p=this.getPlayer(id); if(p) this.onSuzyCheck(p);
+      }
+    }
+    if (context.turnStart) this.continueTurnStart();
+  }
+
+  onDeath(dead,killer,context={}) {
+    dead.alive=false; dead.hp=0;
+    this.log.push(`${dead.name} 사망 — 역할: ${roleKo(dead.role)}`);
+    this.pending=this.pending.filter(item=>item.responder!==dead.id);
+    const sam=this.alivePlayers().find(p=>p.character.id==='vulture_sam');
+    if (sam) {
+      sam.hand.push(...dead.hand,...dead.inPlay);
+      this.log.push(`${sam.name} (벌처) 사망자 카드 전부 흡수`);
+      dead.hand=[]; dead.inPlay=[];
+      this.finishDeath(dead,killer,context);
+    } else if (dead.hand.length+dead.inPlay.length>1) {
+      // Keep the cards on the eliminated player until they choose the discard order.
+      this.pending.unshift({type:'death_discard',responder:dead.id,source:killer?.id || null,context});
+    } else {
+      this.discard.push(...dead.hand,...dead.inPlay); dead.hand=[]; dead.inPlay=[];
+      this.finishDeath(dead,killer,context);
+    }
+  }
+
+  respDeathDiscard(dead,item,act) {
+    if (act.type!=='order_discard') throw new Error('폐기 순서를 선택하세요');
+    const cards=[...dead.hand,...dead.inPlay], ids=act.cardIds;
+    if (!Array.isArray(ids) || ids.length!==cards.length || new Set(ids).size!==cards.length || !ids.every(id=>cards.some(c=>c.id===id))) throw new Error('모든 카드의 폐기 순서를 선택하세요');
+    this.discard.push(...ids.map(id=>cards.find(c=>c.id===id)));
+    dead.hand=[]; dead.inPlay=[]; this.pending.shift();
+    this.finishDeath(dead,this.getPlayer(item.source),item.context);
+  }
+
+  finishDeath(dead,killer,context={}) {
+    // Inheritance must precede the penalty, and the bounty precedes win checking.
+    if (killer && killer.alive && killer.role==='sheriff' && dead.role==='deputy') {
+      this.log.push(`${killer.name} 부관 오사 — 보유 카드 전부 폐기`);
+      this.discard.push(...killer.hand,...killer.inPlay);
+      killer.hand=[]; killer.inPlay=[];
+      if (!context.duelPlayers) this.onSuzyCheck(killer);
+    }
+    if (dead.role==='outlaw' && killer && killer.alive && killer!==dead) {
+      for(let i=0;i<3;i++){const c=this.drawFromDeck();if(c)killer.hand.push(c);}
       this.log.push(`${killer.name} 무법자 처치 보상 3장 드로우`);
     }
-
-    // Also: pending items referring to dead player get cleaned
-    this.pending = this.pending.filter(pend => {
-      if (pend.responder === dead.id) return false;
-      if (pend.type === 'general_store') pend.pickOrder = pend.pickOrder.filter(x => x !== dead.id);
-      return true;
-    });
-
     this.checkWin();
-    // If the dead one was current turn, advance
-    if (!this.ended && !this.currentPlayer().alive && this.pending.length === 0) {
-      // only advance if NOT in middle of handling (we'll let the caller handle)
-    }
+    this.finishDamageContext(context);
   }
 
   onSuzyCheck(p) {
-    if (p.character.id === 'suzy_lafayette' && p.hand.length === 0) {
-      const c = this.drawFromDeck();
-      if (c) p.hand.push(c);
-      this.log.push(`${p.name} (수지) 손패 비어 즉시 1장`);
+    if (p?.alive && p.character.id==='suzy_lafayette' && p.hand.length===0) {
+      const c=this.drawFromDeck();
+      if (c) {p.hand.push(c);this.log.push(`${p.name} (수지) 손패 비어 즉시 1장`);}
     }
   }
 
@@ -1010,6 +1042,7 @@ export class Game {
     const top = this.pending[0] || null;
     return {
       phase: 'playing',
+      revision: this.revision,
       ended: this.ended,
       winner: this.winner,
       turnPlayerId: this.currentPlayer().id,
@@ -1031,7 +1064,7 @@ export class Game {
         handCount: p.hand.length,
         inPlay: p.inPlay,
         character: p.character,
-        role: (p.role === 'sheriff' || !p.alive) ? p.role : null,
+        role: (this.ended || p.role === 'sheriff' || !p.alive) ? p.role : null,
         alive: p.alive,
         isBot: p.isBot,
       })),
@@ -1042,7 +1075,7 @@ export class Game {
   // ------------------------ bot AI ------------------------
   botAction(botId) {
     const bot = this.getPlayer(botId);
-    if (!bot || !bot.alive || !bot.isBot) return null;
+    if (!bot || !bot.isBot || (!bot.alive && this.pending[0]?.type!=='death_discard')) return null;
 
     // Priority 1: pending response
     if (this.pending.length > 0) {
@@ -1177,12 +1210,20 @@ export class Game {
   }
 
   _botReact(bot, pending) {
+    if (pending.type==='rescue') {
+      const beer=this.alivePlayers().length>2 && bot.hand.find(c=>c.type===C.BEER);
+      if(beer) return {type:'rescue_beer',cardId:beer.id};
+      if(bot.character.id==='sid_ketchum' && bot.hand.length>=2) return {type:'sid_heal',card1:bot.hand[0].id,card2:bot.hand[1].id};
+      return {type:'accept_death'};
+    }
+    if (pending.type==='death_discard') return {type:'order_discard',cardIds:[...bot.hand,...bot.inPlay].map(c=>c.id)};
+
     if (pending.type === 'bang_reaction' || pending.type === 'gatling_reaction') {
       const missed = bot.hand.find(c =>
         c.type === C.MISSED || (bot.character.id === 'calamity_janet' && c.type === C.BANG)
       );
       if (missed) return { type: 'play_missed', cardId: missed.id };
-      if (!pending.barrelUsed && (this.hasInPlay(bot, 'barrel') || bot.character.id === 'jourdonnais')) {
+      if ((!pending.barrelUsed && this.hasInPlay(bot,'barrel')) || (!pending.jourdonnaisUsed && bot.character.id==='jourdonnais')) {
         return { type: 'barrel_flip' };
       }
       return { type: 'take_hit' };
@@ -1204,8 +1245,7 @@ export class Game {
     }
     if (pending.type === 'black_jack_choice') {
       if (!pending.secondCard) return null;
-      const red = pending.secondCard.suit === 'hearts' || pending.secondCard.suit === 'diamonds';
-      return { type: red ? 'bj_reveal' : 'bj_skip' };
+      return { type:'bj_reveal' };
     }
     if (pending.type === 'draw_check') {
       // If Lucky Duke and awaiting pick (two cards revealed), pick the preferred
@@ -1254,6 +1294,11 @@ export class Game {
     if (item.type === 'black_jack_choice') {
       if (viewer && item.responder === viewer.id) return { ...common, secondCard: item.secondCard };
       return { ...common, secondCard: null };
+    }
+    if (item.type==='rescue') return {...common,needed:1-this.getPlayer(item.responder).hp};
+    if (item.type==='death_discard') {
+      const dead=this.getPlayer(item.responder);
+      return {...common,cards:viewer?.id===dead.id ? [...dead.hand,...dead.inPlay] : null};
     }
     if (item.type === 'draw_check') {
       return {
