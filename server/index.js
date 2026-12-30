@@ -4,11 +4,15 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { WebSocketServer } from 'ws';
 import { Game } from './game.js';
+import { buildDeck } from './cards.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname  = path.dirname(__filename);
 const PUBLIC_DIR = path.resolve(__dirname, '..', 'public');
 const PORT = process.env.PORT || 3000;
+// Optional project-owner-provided card metadata. Read once, never fetch external assets.
+const deckDefinitions = process.env.DECK_FILE ? JSON.parse(await readFile(process.env.DECK_FILE,'utf8')) : undefined;
+if (deckDefinitions) buildDeck(deckDefinitions); // fail early for malformed configuration
 
 // ----- static HTTP -----
 const MIME = {
@@ -30,6 +34,7 @@ const http = createServer(async (req, res) => {
     if (!filePath.startsWith(PUBLIC_DIR)) { res.statusCode = 403; return res.end('Forbidden'); }
     const data = await readFile(filePath);
     res.setHeader('Content-Type', MIME[path.extname(filePath)] || 'application/octet-stream');
+    res.setHeader('Cache-Control','no-cache');
     res.end(data);
   } catch (e) {
     res.statusCode = 404;
@@ -156,9 +161,21 @@ wss.on('connection', (ws) => {
       if (room.hostId === info.id) room.hostId = room.players[0].id;
     } else {
       const pl = room.players.find(p => p.id === info.id);
-      if (pl) pl.ws = null;
+      if (pl) {
+        pl.ws = null;
+        if (room.phase==='playing') {
+          pl.isBot=true;
+          const player=room.game.getPlayer(pl.id);
+          if(player) {player.isBot=true; room.game.log.push(`${player.name} 연결 종료 — 봇이 진행을 이어받음`);}
+        }
+      }
+      if (!room.players.some(p=>p.ws)) {
+        if (room.botTimer) clearTimeout(room.botTimer);
+        rooms.delete(room.code); return;
+      }
     }
     broadcast(room);
+    tickBots(room);
   });
 
   function handle(ws, m) {
@@ -230,9 +247,9 @@ wss.on('connection', (ws) => {
       if (room.hostId !== clientId) return err(ws, '호스트만 시작 가능');
       if (room.phase !== 'lobby') return err(ws, '이미 시작됨');
       if (room.players.length < 4 || room.players.length > 7) return err(ws, '4~7명 필요 (봇 포함)');
-      room.phase = 'playing';
       const gamePlayers = room.players.map(p => ({ id: p.id, name: p.name, isBot: !!p.isBot }));
-      room.game = new Game(gamePlayers);
+      room.game = new Game(gamePlayers,deckDefinitions);
+      room.phase = 'playing';
       broadcast(room);
       tickBots(room);
       return;
@@ -240,6 +257,7 @@ wss.on('connection', (ws) => {
 
     if (m.t === 'action') {
       if (room.phase !== 'playing') return err(ws, '게임 중 아님');
+      if (m.revision !== room.game.revision) { err(ws,'게임 상태가 갱신되었습니다. 다시 선택하세요.'); broadcast(room); return; }
       try {
         room.game.action(clientId, m.action || {});
       } catch (e) {
