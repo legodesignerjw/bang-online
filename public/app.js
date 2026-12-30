@@ -34,6 +34,66 @@ let state = null;
 let roomState = null;
 let picking = null;
 
+// Portraits are original, locally hosted illustrations; existing icons are fallbacks.
+const PORTRAITS = ['bart_cassidy','black_jack','calamity_janet','el_gringo','jesse_jones','jourdonnais','kit_carlson','lucky_duke','paul_regret','pedro_ramirez','rose_doolan','sid_ketchum','slab_the_killer','suzy_lafayette','vulture_sam','willy_the_kid'];
+const CARD_HELP = {
+  bang:'사거리 내 공격', missed:'공격을 회피', beer:'체력 1 회복', stagecoach:'카드 2장 뽑기',
+  wells_fargo:'카드 3장 뽑기', general_store:'공개 카드 선택', indians:'다른 모두에게 Bang! 요구',
+  duel:'번갈아 Bang! 내기', gatling:'다른 모두 공격', saloon:'모든 생존자 체력 +1',
+  panic:'거리 1 카드 가져오기', cat_balou:'카드 1장 버리게 하기',
+  volcanic:'Bang! 제한 해제', schofield:'사거리 2', remington:'사거리 3', carabine:'사거리 4', winchester:'사거리 5',
+  barrel:'하트 판정으로 회피', scope:'내 사거리 계산 거리 -1', mustang:'상대가 나를 거리 +1로 봄',
+  jail:'하트 판정 실패 시 턴 건너뜀', dynamite:'스페이드 2–9 판정 시 피해 3'
+};
+let lastVisual = null;
+let logOpen = !window.matchMedia('(max-width: 900px)').matches;
+
+function setLogOpen(open) {
+  logOpen = open;
+  $('#game').classList.toggle('log-collapsed', !open);
+  $('#btn-log').setAttribute('aria-expanded', String(open));
+}
+$('#btn-log').onclick = () => setLogOpen(!logOpen);
+$('#btn-close-log').onclick = () => setLogOpen(false);
+setLogOpen(logOpen);
+
+function portraitFor(p, cls) {
+  const d = svgEl(p.character ? (CHAR_SVG[p.character.id] || ICONS.back) : ICONS.back, cls);
+  const i = PORTRAITS.indexOf(p.character?.id);
+  if (i >= 0) {
+    d.classList.add('portrait-art');
+    d.style.setProperty('--portrait-x', ((i % 4) * 100 / 3) + '%');
+    d.style.setProperty('--portrait-y', (Math.floor(i / 4) * 100 / 3) + '%');
+  }
+  if (p.character) d.title = p.character.name + ' — ' + (p.character.ability || '');
+  return d;
+}
+
+function renderHealth(p) {
+  const hp = el('div', 'hp-bar');
+  hp.setAttribute('aria-label', '체력 ' + Math.max(0,p.hp) + ' / ' + p.maxHp);
+  hp.title = '체력 ' + Math.max(0,p.hp) + ' / ' + p.maxHp;
+  for (let i = 0; i < p.maxHp; i++) {
+    // A stylized cartridge token, not the heart suit used for card checks.
+    const bullet = el('span', 'hp-bullet' + (i < p.hp ? '' : ' gone'));
+    bullet.setAttribute('aria-hidden','true');
+    hp.appendChild(bullet);
+  }
+  hp.appendChild(el('span','hp-text',Math.max(0,p.hp) + '/' + p.maxHp));
+  return hp;
+}
+
+function makeInteractive(node, label) {
+  node.tabIndex = 0;
+  node.setAttribute('role','button');
+  if (label) node.setAttribute('aria-label',label);
+  node.onkeydown = e => {
+    if ((e.key === 'Enter' || e.key === ' ') && e.target === node) {
+      e.preventDefault(); node.click();
+    }
+  };
+}
+
 // ---------- connect ----------
 function connect() {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
@@ -143,6 +203,9 @@ function renderGame() {
   renderLog();
   renderEndOverlay();
   positionOpponents();
+  updateVisualState();
+  document.querySelectorAll('.card.playable').forEach(c => makeInteractive(c, c.title || c.textContent.trim()));
+  document.querySelectorAll('.deck-pile.clickable').forEach(c => makeInteractive(c,'판정 카드 뽑기'));
 }
 
 function renderChoiceModal() {
@@ -163,8 +226,9 @@ function renderChoiceModal() {
         const cd=renderCard(c,'hand-card');
         const i=ordered.indexOf(c.id);
         cd.classList.add('playable');
-        if(i>=0){cd.classList.add('selected');cd.appendChild(el('div','',String(i+1)));}
+        if(i>=0){cd.classList.add('selected');cd.appendChild(el('div','order-number',String(i+1)));}
         cd.onclick=()=>{if(i>=0) ordered.splice(i,1);else ordered.push(c.id);redraw();};
+        makeInteractive(cd,cd.title);
         row.appendChild(cd);
       });
       confirm.disabled=ordered.length!==p.cards.length;
@@ -218,76 +282,94 @@ function renderChoiceModal() {
   }
 }
 
-window.addEventListener('resize', () => { if (state) positionOpponents(); });
-
-// ---------- opponents (circular layout) ----------
+// ---------- opponents: seats arranged clockwise around the central table ----------
 function renderOpponents() {
   const box = $('#opponents'); box.innerHTML = '';
   const me = state.players.find(p => p.id === myId);
   const mySeat = me ? me.seat : 0;
   const n = state.players.length;
-  const others = state.players.filter(p => p.id !== myId).sort((a,b) => {
-    const aa = (a.seat - mySeat + n) % n;
-    const bb = (b.seat - mySeat + n) % n;
-    return aa - bb;
-  });
+  const others = state.players.filter(p => p.id !== myId).sort((a,b) =>
+    ((a.seat - mySeat + n) % n) - ((b.seat - mySeat + n) % n));
   for (const p of others) box.appendChild(renderPlayerCard(p));
 }
 
 function positionOpponents() {
-  const arena = $('#arena');
-  const w = arena.offsetWidth, h = arena.offsetHeight;
-  const cardW = 148, cardH = 160;
-  const cx = w / 2;
-  const cy = h * 0.52;
-  const rX = Math.min(w * 0.42 - cardW/2, w/2 - cardW/2 - 10);
-  const rY = Math.min(h * 0.38, (cy - cardH/2) - 10);
   const opps = $('#opponents').children;
-  const n = opps.length;
-  for (let i = 0; i < n; i++) {
-    // leftmost (i=0) at theta=π*n/(n+1), rightmost (i=n-1) at theta=π/(n+1)
-    const theta = Math.PI * (n - i) / (n + 1);
-    const x = cx + rX * Math.cos(theta);
-    const y = cy - rY * Math.sin(theta);
-    opps[i].style.left = x + 'px';
-    opps[i].style.top = y + 'px';
+  // Reading clockwise from the local player at the bottom.
+  const seats = {
+    1:['1 / 2 / 2 / 4'],
+    2:['2 / 1 / 3 / 2','2 / 4 / 3 / 5'],
+    3:['2 / 1 / 3 / 2','1 / 2 / 2 / 4','2 / 4 / 3 / 5'],
+    4:['2 / 1 / 3 / 2','1 / 2 / 2 / 3','1 / 3 / 2 / 4','2 / 4 / 3 / 5'],
+    5:['3 / 1 / 4 / 2','1 / 1 / 2 / 2','1 / 2 / 2 / 4','1 / 4 / 2 / 5','3 / 4 / 4 / 5'],
+    6:['3 / 1 / 4 / 2','2 / 1 / 3 / 2','1 / 2 / 2 / 3','1 / 3 / 2 / 4','2 / 4 / 3 / 5','3 / 4 / 4 / 5'],
+  };
+  const arena = $('#arena');
+  arena.dataset.seats = String(opps.length);
+  for (let i=0; i<opps.length; i++) opps[i].style.setProperty('--seat', seats[opps.length]?.[i] || 'auto');
+}
+
+function updateVisualState() {
+  const turn = state.turnPlayerId===myId;
+  $('#game-room').textContent = roomState?.code ? '방 '+roomState.code : '';
+  $('#me-panel').classList.toggle('my-turn',turn && !state.ended);
+  $('#hand-count').textContent = state.me ? state.me.hand.length+'장' : '';
+  const hint = $('#hand-hint');
+  hint.textContent = picking?.needs==='player' ? '대상 플레이어 선택' :
+    picking?.needs==='card' ? '대상 카드 선택' :
+    picking?.needs==='ownHand2' ? '손패 두 장 선택' :
+    state.pending?.responder===myId ? '내 응답 차례' :
+    turn && state.turnPhase==='play' && !state.pending ? '카드를 선택해 사용' :
+    turn && state.turnPhase==='discard' && !state.pending ? '버릴 카드 선택' : '';
+  if (picking) {
+    const cancel = el('button','cancel-pick','선택 취소');
+    cancel.onclick = () => { picking=null; render(); };
+    $('#me-actions').appendChild(cancel);
   }
+  const hp = Object.fromEntries(state.players.map(p=>[p.id,p.hp]));
+  if (lastVisual) {
+    for (const d of document.querySelectorAll('.player')) {
+      if (lastVisual.hp[d.dataset.playerId] > hp[d.dataset.playerId]) d.classList.add('damage-flash');
+    }
+    if (lastVisual.hp[myId] > hp[myId]) $('#me-panel').classList.add('damage-flash');
+    else $('#me-panel').classList.remove('damage-flash');
+    if (state.me?.hand.length > lastVisual.hand) $('#me-hand').classList.add('hand-arrival');
+    else $('#me-hand').classList.remove('hand-arrival');
+  }
+  lastVisual = {hp,hand:state.me?.hand.length||0};
 }
 
 function renderPlayerCard(p) {
   const d = el('div', 'player');
+  d.dataset.playerId = p.id;
+  if (state.pending?.responder === p.id) d.classList.add('responding');
   if (p.id === state.turnPlayerId) d.classList.add('turn');
   if (!p.alive) d.classList.add('dead');
   if (picking && picking.needs === 'player' && picking.filter(p)) {
     d.classList.add('selectable');
     d.onclick = () => chooseTarget(p);
+    makeInteractive(d, p.name + ' 선택');
   }
 
   // Head: portrait + name + role shield
   const head = el('div', 'player-head');
-  const portrait = svgEl(p.character ? (CHAR_SVG[p.character.id] || ICONS.back) : ICONS.back, 'player-portrait');
+  const portrait = portraitFor(p, 'player-portrait');
   head.appendChild(portrait);
-  const nameWrap = el('div', 'player-name', p.name);
+  const nameWrap = el('div','player-identity');
+  const displayName = el('div','player-name',p.name);
+  displayName.title = p.name; nameWrap.appendChild(displayName);
+  if(p.character) nameWrap.appendChild(el('div','player-char',p.character.name));
   head.appendChild(nameWrap);
   if (p.role) {
     head.appendChild(svgEl(ROLE_SVG[p.role], 'role-shield ' + p.role));
   }
   d.appendChild(head);
 
-  // Character name
-  if (p.character) d.appendChild(el('div', 'player-char', p.character.name));
-
-  // HP as hearts
-  const hp = el('div', 'hp-bar');
-  for (let i = 0; i < p.maxHp; i++) {
-    const h = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    h.setAttribute('viewBox', '0 0 20 20');
-    h.setAttribute('class', 'hp-heart' + (i < p.hp ? '' : ' gone'));
-    h.innerHTML = `<path d="M10 17 C10 17 2 12 2 7 C2 4 4 2 7 2 C9 2 10 4 10 5 C10 4 11 2 13 2 C16 2 18 4 18 7 C18 12 10 17 10 17 Z"/>`;
-    hp.appendChild(h);
-  }
-  hp.appendChild(el('div', 'hp-text', `${p.hp}/${p.maxHp}`));
-  d.appendChild(hp);
+  d.appendChild(renderHealth(p));
+  if (!p.alive) d.appendChild(el('div','seat-status','탈락'));
+  else if (state.pending?.responder === p.id) d.appendChild(el('div','seat-status','응답 중'));
+  else if (p.id === state.turnPlayerId) d.appendChild(el('div','seat-status','현재 턴'));
+  else if (d.classList.contains('selectable')) d.appendChild(el('div','seat-status','선택 가능'));
 
   const stats = el('div', 'stats-row');
   stats.innerHTML = `<span>손패 <b>${p.handCount}</b></span><span>사거리 <b>${rangeOf(p)}</b></span>`;
@@ -321,7 +403,7 @@ function renderMe() {
   if (!me || !myPriv) return;
 
   const badge = $('#me-badge'); badge.innerHTML = '';
-  badge.appendChild(svgEl(me.character ? (CHAR_SVG[me.character.id] || ICONS.back) : ICONS.back, 'me-portrait'));
+  badge.appendChild(portraitFor(me, 'me-portrait'));
   const nameWrap = el('div', 'me-nameline');
   const nameLine = el('div', 'me-name', me.name);
   nameLine.appendChild(svgEl(ROLE_SVG[myPriv.role], 'role-shield ' + myPriv.role));
@@ -331,7 +413,7 @@ function renderMe() {
   badge.appendChild(nameWrap);
 
   const stats = $('#me-stats'); stats.innerHTML = '';
-  stats.appendChild(el('div', 'hp-big', `HP ${me.hp} / ${me.maxHp}`));
+  stats.appendChild(renderHealth(me));
   stats.appendChild(el('div', '', `사거리 ${rangeOf(me)}  |  손패 ${myPriv.hand.length}`));
   if (me.character?.ability) stats.appendChild(el('div', 'ability', me.character.ability));
 
@@ -347,7 +429,7 @@ function renderMe() {
     const b=el('button','','내 손패 무작위 1장');b.onclick=()=>chooseCardTarget(me,{id:'hand'});ip.appendChild(b);
   }
 
-  const hand = $('#me-hand'); hand.innerHTML = '';
+  const hand = $('#me-hand'); const handScroll=hand.scrollLeft; hand.innerHTML = '';
   myPriv.hand.forEach(c => {
     const cd = renderCard(c, 'hand-card');
     if (canSelectHand(c)) { cd.classList.add('playable'); cd.onclick = () => tryPlay(c); }
@@ -355,6 +437,7 @@ function renderMe() {
     hand.appendChild(cd);
   });
 
+  hand.scrollLeft=handScroll;
   renderActions(me, myPriv);
 }
 
@@ -503,6 +586,7 @@ function renderCenter() {
   const deckPile = document.querySelector('.deck-pile');
   deckPile.classList.remove('clickable');
   deckPile.onclick = null;
+  deckPile.removeAttribute('tabindex'); deckPile.removeAttribute('role'); deckPile.removeAttribute('aria-label'); deckPile.onkeydown=null;
   if (state.pending && state.pending.type === 'draw_check' && state.pending.responder === myId) {
     const isLucky = state.me && state.players.find(p => p.id === myId)?.character?.id === 'lucky_duke';
     const needClick = !isLucky || !state.pending.flips || state.pending.flips.length === 0;
@@ -518,9 +602,12 @@ function renderCenter() {
     const who = state.players.find(p => p.id === state.lastPlay.by);
     const target = state.lastPlay.target ? state.players.find(p => p.id === state.lastPlay.target) : null;
     const cd = renderCard(state.lastPlay.card, 'big');
+    const key = JSON.stringify(state.lastPlay);
+    if (playedPile.dataset.play !== key) cd.classList.add('new-play');
+    playedPile.dataset.play = key;
     playedPile.appendChild(cd);
     const lbl = el('div', '', `${who?.name || '?'}${target ? ' → ' + target.name : ''}`);
-    lbl.style.cssText = 'position:absolute;bottom:-18px;left:50%;transform:translateX(-50%);font-size:10px;color:#e8b94e;white-space:nowrap;';
+    lbl.className = 'played-by';
     playedPile.appendChild(lbl);
   }
 
@@ -543,7 +630,10 @@ function renderCenter() {
 
   const t = state.players.find(p => p.id === state.turnPlayerId);
   const phaseKo = { draw:'드로우', play:'플레이', discard:'버리기' }[state.turnPhase] || state.turnPhase;
-  $('#turn-banner').textContent = `${t?.name || '?'} — ${phaseKo}`;
+  const myTurn = state.turnPlayerId === myId;
+  const turnBanner = $('#turn-banner');
+  turnBanner.classList.toggle('active', myTurn);
+  turnBanner.replaceChildren(el('span','turn-name',myTurn ? '내 턴' : (t?.name || '?')+' 턴'), el('span','turn-phase',phaseKo));
 
   const pb = $('#pending-banner'); pb.innerHTML = '';
   if (state.pending) {
@@ -560,7 +650,8 @@ function renderCenter() {
       rescue: '생존 방법 선택',
       death_discard: '폐기 순서 선택',
     }[state.pending.type] || state.pending.type;
-    pb.textContent = `${label} — ${r?.name || '?'}`;
+    pb.textContent = state.pending.responder===myId ? '내 응답 · '+label : label+' — '+(r?.name || '?');
+    pb.classList.toggle('needs-response',state.pending.responder===myId);
   }
 }
 
@@ -576,7 +667,7 @@ function renderEndOverlay() {
   panel.appendChild(el('h2', '', winText));
   state.players.forEach(p => {
     const line = el('div', 'end-reveal-line');
-    line.appendChild(svgEl(p.character ? (CHAR_SVG[p.character.id] || ICONS.back) : ICONS.back, 'player-portrait'));
+    line.appendChild(portraitFor(p, 'player-portrait'));
     line.appendChild(document.createTextNode(` ${p.name} — `));
     line.appendChild(svgEl(ROLE_SVG[p.role] || ICONS.back, 'role-shield ' + p.role));
     line.appendChild(document.createTextNode(` ${ROLE_KO[p.role] || '?'}`));
@@ -611,9 +702,8 @@ function renderCard(c, size) {
   if (m.range) name = `${m.ko} (${m.range})`;
   d.appendChild(el('div', 'card-name', name));
 
-  const bot = el('div', 'card-bot');
-  bot.innerHTML = `<span>${c.rank}</span><span class="card-suit">${sch}</span>`;
-  d.appendChild(bot);
+  if (size === 'hand-card') d.appendChild(el('div','card-help',CARD_HELP[c.type] || ''));
+  d.title = name + (CARD_HELP[c.type] ? ' — '+CARD_HELP[c.type] : '') + ' ('+c.rank+sch+')';
 
   d.dataset.id = c.id;
   return d;
@@ -742,9 +832,9 @@ function rangeOf(p) {
 }
 
 function renderLog() {
-  const lg = $('#log'); lg.innerHTML = '';
+  const lg = $('#log'); const nearBottom=lg.scrollHeight-lg.scrollTop-lg.clientHeight<40; const oldTop=lg.scrollTop; lg.innerHTML = '';
   (state.log || []).forEach(line => lg.appendChild(el('div', 'entry', line)));
-  lg.scrollTop = lg.scrollHeight;
+  lg.scrollTop = nearBottom ? lg.scrollHeight : oldTop;
 }
 
 window.act = act;
