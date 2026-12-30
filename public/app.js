@@ -43,14 +43,14 @@ function connect() {
     const m = JSON.parse(ev.data);
     if (m.t === 'hello_ack') { myId = m.id; }
     else if (m.t === 'joined') { show('game', false); }
-    else if (m.t === 'state') { roomState = m.room; state = m.game; render(); }
+    else if (m.t === 'state') { roomState = m.room; state = m.game; picking = null; render(); }
     else if (m.t === 'error') { toast(m.msg); }
   };
-  ws.onclose = () => { toast('연결 끊김. 새로고침 F5.'); };
+  ws.onclose = () => { toast('연결 끊김. 진행 중인 자리는 봇이 이어받습니다.'); };
 }
 
-function send(obj) { ws.send(JSON.stringify(obj)); }
-function act(a)    { send({ t:'action', action:a }); }
+function send(obj) { if (ws?.readyState !== WebSocket.OPEN) return toast('서버 연결이 끊겼습니다.'); ws.send(JSON.stringify(obj)); }
+function act(a)    { if(state) send({ t:'action', revision:state.revision, action:a }); }
 
 function toast(msg) {
   const el = $('#toast'); el.textContent = msg; el.classList.remove('hidden');
@@ -152,6 +152,26 @@ function renderChoiceModal() {
   const p = state.pending;
   const me = state.players.find(pl => pl.id === myId);
 
+  if (p.type === 'death_discard' && p.cards) {
+    modal.appendChild(el('div','choice-title','폐기 순서를 선택하세요 (마지막 선택 카드가 더미 맨 위)'));
+    const ordered=[];
+    const row=el('div','choice-cards');
+    const confirm=el('button','primary','선택 순서 확정'); confirm.disabled=true;
+    const redraw=()=>{
+      row.innerHTML='';
+      p.cards.forEach(c=>{
+        const cd=renderCard(c,'hand-card');
+        const i=ordered.indexOf(c.id);
+        cd.classList.add('playable');
+        if(i>=0){cd.classList.add('selected');cd.appendChild(el('div','',String(i+1)));}
+        cd.onclick=()=>{if(i>=0) ordered.splice(i,1);else ordered.push(c.id);redraw();};
+        row.appendChild(cd);
+      });
+      confirm.disabled=ordered.length!==p.cards.length;
+    };
+    confirm.onclick=()=>act({type:'order_discard',cardIds:ordered});
+    modal.append(row,confirm);redraw();return;
+  }
   if (p.type === 'general_store') {
     modal.appendChild(el('div', 'choice-title', '🏪 잡화점 — 카드 하나 선택'));
     const row = el('div', 'choice-cards');
@@ -316,12 +336,22 @@ function renderMe() {
   if (me.character?.ability) stats.appendChild(el('div', 'ability', me.character.ability));
 
   const ip = $('#me-inplay'); ip.innerHTML = '';
-  me.inPlay.forEach(c => ip.appendChild(renderCard(c, 'mini')));
+  me.inPlay.forEach(c => {
+    const cd=renderCard(c,'mini');
+    if(picking?.needs==='card' && picking.ownerFilter(me)){
+      cd.classList.add('playable');cd.onclick=()=>chooseCardTarget(me,c);
+    }
+    ip.appendChild(cd);
+  });
+  if(picking?.needs==='card' && picking.ownerFilter(me) && picking.allowHand && myPriv.hand.length>1){
+    const b=el('button','','내 손패 무작위 1장');b.onclick=()=>chooseCardTarget(me,{id:'hand'});ip.appendChild(b);
+  }
 
   const hand = $('#me-hand'); hand.innerHTML = '';
   myPriv.hand.forEach(c => {
     const cd = renderCard(c, 'hand-card');
-    if (canPlayNow(c)) { cd.classList.add('playable'); cd.onclick = () => tryPlay(c); }
+    if (canSelectHand(c)) { cd.classList.add('playable'); cd.onclick = () => tryPlay(c); }
+    if(picking?.needs==='ownHand2' && picking.picked.includes(c.id)) cd.classList.add('selected');
     hand.appendChild(cd);
   });
 
@@ -330,8 +360,14 @@ function renderMe() {
 
 function renderActions(me, myPriv) {
   const box = $('#me-actions'); box.innerHTML = '';
-  if (state.pending && state.pending.responder === myId) {
-    return renderPendingPrompt(me, myPriv, box);
+  if(state.ended) return;
+  if (state.pending) {
+    if(state.pending.responder===myId) return renderPendingPrompt(me,myPriv,box);
+    box.append(el('div','muted','다른 플레이어 응답 대기 중'));return;
+  }
+  if(!me.alive){box.append(el('div','muted','사망 — 게임 관전 중'));return;}
+  if(me.character?.id==='sid_ketchum' && me.hp<me.maxHp && myPriv.hand.length>=2){
+    const b=el('button','','시드: 2장 버리고 HP+1');b.onclick=()=>sidHeal();box.appendChild(b);
   }
   const myTurn = state.turnPlayerId === myId;
   if (!myTurn) {
@@ -366,14 +402,11 @@ function renderActions(me, myPriv) {
     return;
   }
   if (state.turnPhase === 'play') {
-    if (me.character?.id === 'sid_ketchum' && me.hp < me.maxHp && myPriv.hand.length >= 2) {
-      const b = el('button','','시드: 2장 버리고 HP+1'); b.onclick = () => sidHeal(); box.appendChild(b);
-    }
     const end = el('button', 'primary', '턴 종료'); end.onclick = () => act({type:'end_turn'}); box.appendChild(end);
     return;
   }
   if (state.turnPhase === 'discard') {
-    const over = myPriv.hand.length - me.hp;
+    const over = Math.max(0,myPriv.hand.length - me.hp);
     box.append(el('div', '', `${over}장 버려야 함 — 카드 클릭`));
     const end = el('button', 'primary', '턴 종료'); end.disabled = over > 0; end.onclick = () => act({type:'end_turn'}); box.appendChild(end);
   }
@@ -381,10 +414,21 @@ function renderActions(me, myPriv) {
 
 function renderPendingPrompt(me, myPriv, box) {
   const p = state.pending;
+  if (p.type==='rescue') {
+    box.append(el('div','',`생존하려면 체력 ${p.needed} 회복 필요`));
+    if(state.players.filter(x=>x.alive).length>2){
+      myPriv.hand.filter(c=>c.type==='beer').forEach(c=>{
+        const b=el('button','primary','맥주 사용');b.onclick=()=>act({type:'rescue_beer',cardId:c.id});box.appendChild(b);
+      });
+    }
+    if(me.character?.id==='sid_ketchum' && myPriv.hand.length>=2){const b=el('button','primary','시드 능력으로 회복');b.onclick=()=>sidHeal();box.appendChild(b);}
+    const decline=el('button','','회복하지 않고 사망');decline.onclick=()=>act({type:'accept_death'});box.appendChild(decline);return;
+  }
+  if(p.type==='death_discard'){box.append(el('div','','중앙에서 카드 폐기 순서를 선택'));return;}
   if (p.type === 'bang_reaction') {
     box.append(el('div','',`Bang! 응답 (${p.missedGot}/${p.missedNeeded})`));
-    const canBarrel = !p.barrelUsed && (me.inPlay.some(c => c.type === 'barrel') || me.character?.id === 'jourdonnais');
-    if (canBarrel) { const b = el('button','','배럴 뽑기'); b.onclick = () => act({type:'barrel_flip'}); box.appendChild(b); }
+    if (!p.barrelUsed && me.inPlay.some(c=>c.type==='barrel')) {const b=el('button','','배럴 뽑기');b.onclick=()=>act({type:'barrel_flip',which:'physical'});box.appendChild(b);}
+    if (!p.jourdonnaisUsed && me.character?.id==='jourdonnais') {const b=el('button','','주르도네 능력 판정');b.onclick=()=>act({type:'barrel_flip',which:'innate'});box.appendChild(b);}
     myPriv.hand.filter(c => c.type === 'missed' || (me.character?.id === 'calamity_janet' && c.type === 'bang'))
       .forEach(c => { const b = el('button','primary', `${META[c.type].ko} 내기`); b.onclick = () => act({type:'play_missed', cardId:c.id}); box.appendChild(b); });
     const hit = el('button','','맞음 (HP-1)'); hit.onclick = () => act({type:'take_hit'}); box.appendChild(hit);
@@ -392,8 +436,8 @@ function renderPendingPrompt(me, myPriv, box) {
   }
   if (p.type === 'gatling_reaction') {
     box.append(el('div','','개틀링 응답'));
-    const canBarrel = !p.barrelUsed && (me.inPlay.some(c => c.type === 'barrel') || me.character?.id === 'jourdonnais');
-    if (canBarrel) { const b = el('button','','배럴 뽑기'); b.onclick = () => act({type:'barrel_flip'}); box.appendChild(b); }
+    if (!p.barrelUsed && me.inPlay.some(c=>c.type==='barrel')) {const b=el('button','','배럴 뽑기');b.onclick=()=>act({type:'barrel_flip',which:'physical'});box.appendChild(b);}
+    if (!p.jourdonnaisUsed && me.character?.id==='jourdonnais') {const b=el('button','','주르도네 능력 판정');b.onclick=()=>act({type:'barrel_flip',which:'innate'});box.appendChild(b);}
     myPriv.hand.filter(c => c.type === 'missed' || (me.character?.id === 'calamity_janet' && c.type === 'bang'))
       .forEach(c => { const b = el('button','primary', `${META[c.type].ko} 내기`); b.onclick = () => act({type:'play_missed', cardId:c.id}); box.appendChild(b); });
     const hit = el('button','','맞음 (HP-1)'); hit.onclick = () => act({type:'take_hit'}); box.appendChild(hit);
@@ -423,16 +467,14 @@ function renderPendingPrompt(me, myPriv, box) {
   }
   if (p.type === 'black_jack_choice') {
     if (!p.secondCard) { box.append(el('div','','블랙잭 선택 대기 중...')); return; }
-    const lbl = el('div','','블랙잭 — 2번째 카드 공개할까?');
+    const lbl = el('div','','블랙잭 — 2번째 카드 공개');
     box.appendChild(lbl);
     const cardPreview = renderCard(p.secondCard, 'hand-card');
     box.appendChild(cardPreview);
     const red = p.secondCard.suit === 'hearts' || p.secondCard.suit === 'diamonds';
     const b1 = el('button','primary', red ? '공개 (♥/♦ 보너스 받기)' : '공개 (보너스 없음, 정보만 노출)');
     b1.onclick = () => act({type:'bj_reveal'});
-    const b2 = el('button','', '비공개 (정보 숨김)');
-    b2.onclick = () => act({type:'bj_skip'});
-    box.appendChild(b1); box.appendChild(b2);
+    box.appendChild(b1);
     return;
   }
   if (p.type === 'draw_check') {
@@ -463,7 +505,7 @@ function renderCenter() {
   deckPile.onclick = null;
   if (state.pending && state.pending.type === 'draw_check' && state.pending.responder === myId) {
     const isLucky = state.me && state.players.find(p => p.id === myId)?.character?.id === 'lucky_duke';
-    const needClick = !isLucky || !state.pending.flips || state.pending.flips.length === 0 || state.pending.flipsAllowed > state.pending.flipCount;
+    const needClick = !isLucky || !state.pending.flips || state.pending.flips.length === 0;
     if (needClick && !state.pending.resolved) {
       deckPile.classList.add('clickable');
       deckPile.onclick = () => act({ type: 'click_draw' });
@@ -493,7 +535,7 @@ function renderCenter() {
     reveal.appendChild(document.createTextNode(`${who?.name || '?'} — ${state.lastReveal.label}: `));
     reveal.appendChild(renderCard(state.lastReveal.card, 'mini'));
     if (state.lastReveal.extraCard) {
-      reveal.appendChild(document.createTextNode(' (버린:'));
+      reveal.appendChild(document.createTextNode(state.lastReveal.awaitingChoice?' (선택 후보:':' (버린:'));
       reveal.appendChild(renderCard(state.lastReveal.extraCard, 'mini'));
       reveal.appendChild(document.createTextNode(')'));
     }
@@ -515,6 +557,8 @@ function renderCenter() {
       kit_carlson_pick:  '키트 선택',
       black_jack_choice: '블랙잭 선택',
       draw_check:        '🎯 ' + (state.pending.label || '뽑기'),
+      rescue: '생존 방법 선택',
+      death_discard: '폐기 순서 선택',
     }[state.pending.type] || state.pending.type;
     pb.textContent = `${label} — ${r?.name || '?'}`;
   }
@@ -577,12 +621,13 @@ function renderCard(c, size) {
 
 // ---------- play dispatch ----------
 function canPlayNow(c) {
-  if (!state) return false;
-  if (state.pending && state.pending.responder === myId) return false;
-  if (state.turnPlayerId !== myId) return false;
-  if (state.turnPhase === 'discard') return true;
-  if (state.turnPhase !== 'play') return false;
+  if (!state || state.ended) return false;
   const me = state.players.find(p => p.id === myId);
+  if(!me?.alive) return false;
+  if (state.pending) return false;
+  if (state.turnPlayerId !== myId) return false;
+  if (state.turnPhase === 'discard') return state.me.hand.length > me.hp;
+  if (state.turnPhase !== 'play') return false;
   if (c.type === 'bang') {
     const w = me.inPlay.find(x => META[x.type].slot === 'weapon');
     const unlimited = (w && w.type === 'volcanic') || me.character?.id === 'willy_the_kid';
@@ -594,28 +639,34 @@ function canPlayNow(c) {
     const unlimited = (w && w.type === 'volcanic') || me.character?.id === 'willy_the_kid';
     if (state.bangsPlayed >= 1 && !unlimited) return false;
   }
-  if (c.type === 'beer') {
-    if (me.hp >= me.maxHp) return false;
-    if (state.players.filter(p => p.alive).length <= 2) return false;
-  }
-  // Can't equip duplicate blue (non-weapon)
   const m = META[c.type];
-  if (m.kind === 'blue' && m.slot !== 'jail' && me.inPlay.some(x => META[x.type].slot === m.slot)) return false;
+  // A different weapon can replace the old one; duplicate names cannot.
+  if (m.slot==='weapon' && me.inPlay.some(x=>x.type===c.type)) return false;
+  if (m.kind === 'blue' && m.slot !== 'weapon' && m.slot !== 'jail' && me.inPlay.some(x => META[x.type].slot === m.slot)) return false;
   return true;
 }
 
-function tryPlay(c) {
-  if (state.turnPhase === 'discard') { act({type:'discard', cardId:c.id}); return; }
-  const me = state.players.find(p => p.id === myId);
+function canSelectHand(c) {
+  const me=state?.players.find(p=>p.id===myId);
+  const rescue=state?.pending?.type==='rescue' && state.pending.responder===myId;
+  if(picking?.needs==='ownHand2' && me?.alive && !state.ended && me.character?.id==='sid_ketchum' && (!state.pending || rescue)) return true;
+  return canPlayNow(c);
+}
 
+function tryPlay(c) {
+  const me = state.players.find(p => p.id === myId);
   if (picking && picking.needs === 'ownHand2') {
+    if(!canSelectHand(c)) return;
+    if(picking.picked.includes(c.id)){picking.picked=picking.picked.filter(id=>id!==c.id);render();return;}
     picking.picked.push(c.id);
     if (picking.picked.length === 2) {
       act({type:'sid_heal', card1:picking.picked[0], card2:picking.picked[1]});
       picking = null; render();
-    } else toast('1장 더');
+    } else {toast('1장 더');render();}
     return;
   }
+  if (!canPlayNow(c)) return;
+  if (state.turnPhase === 'discard') { act({type:'discard', cardId:c.id}); return; }
 
   const t = c.type;
   const needsPlayerTarget = ['bang','panic','cat_balou','duel','jail'];
@@ -626,9 +677,11 @@ function tryPlay(c) {
     picking = {
       needs: 'player',
       filter: p => {
-        if (!p.alive || p.id === myId) return false;
+        if (!p.alive) return false;
+        if(p.id===myId && !needsCardTarget.includes(t)) return false;
+        if(needsCardTarget.includes(t) && p.handCount<=(p.id===myId?1:0) && !p.inPlay.length) return false;
         if (effType === 'bang') return dist(me, p) <= rangeOf(me);
-        if (t === 'panic') return dist(me, p) <= 1;
+        if (t === 'panic') return p.id===myId || dist(me, p) <= 1;
         if (t === 'jail') return p.role !== 'sheriff' && !p.inPlay.some(x => x.type === 'jail');
         return true;
       },
@@ -655,6 +708,9 @@ function tryPlay(c) {
     };
     toast('대상 선택 (ESC 취소)');
     render();
+    if(needsCardTarget.includes(t) && picking.filter(me)){
+      const b=el('button','','내 카드 대상 선택');b.onclick=()=>chooseTarget(me);$('#me-actions').appendChild(b);
+    }
     return;
   }
 
@@ -673,8 +729,10 @@ function dist(from, to) {
   const fi = alive.indexOf(from), ti = alive.indexOf(to);
   const n = alive.length;
   let d = Math.min(Math.abs(fi - ti), n - Math.abs(fi - ti));
-  if (to.inPlay.some(c => c.type === 'mustang') || to.character?.id === 'paul_regret') d++;
-  if (from.inPlay.some(c => c.type === 'scope') || from.character?.id === 'rose_doolan') d--;
+  if (to.inPlay.some(c => c.type === 'mustang')) d++;
+  if (to.character?.id === 'paul_regret') d++;
+  if (from.inPlay.some(c => c.type === 'scope')) d--;
+  if (from.character?.id === 'rose_doolan') d--;
   return Math.max(1, d);
 }
 function rangeOf(p) {
